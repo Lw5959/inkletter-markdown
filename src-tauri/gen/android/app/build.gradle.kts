@@ -14,10 +14,10 @@ val tauriProperties = Properties().apply {
 
 android {
     compileSdk = 37
-    namespace = "io.yeyu.markdown"
+    namespace = "io.inkletter.markdown"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "io.yeyu.markdown"
+        applicationId = "io.inkletter.markdown"
         minSdk = 24
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
@@ -75,8 +75,8 @@ dependencies {
 apply(from = file("tauri.build.gradle.kts"))
 
 val prepareWryKotlin = tasks.register<PrepareWryKotlin>("prepareWryKotlin") {
-    sourceDirectory.set(layout.projectDirectory.dir("src/main/java/io/yeyu/markdown/generated"))
-    outputDirectory.set(layout.buildDirectory.dir("generated/yeyu-wry"))
+    sourceDirectory.set(layout.projectDirectory.dir("src/main/java/io/inkletter/markdown/generated"))
+    outputDirectory.set(layout.buildDirectory.dir("generated/inkletter-wry"))
 }
 extensions.configure<ApplicationAndroidComponentsExtension>("androidComponents") {
     finalizeDsl { dsl ->

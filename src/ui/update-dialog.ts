@@ -17,7 +17,7 @@ export type UpdateProgress =
 export type PackageLaunch = 'installer' | 'permission' | 'save'
 export type UpdateSource = 'auto' | 'github' | 'gitee'
 
-const preferenceKey = 'yeyu.update.source.v1'
+const preferenceKey = 'inkletter.update.source.v1'
 const sources = { auto: '自动', github: 'GitHub', gitee: 'Gitee' } as const
 const updateWindows = new WeakMap<Document, HTMLDialogElement>()
 const updateHeight = 250

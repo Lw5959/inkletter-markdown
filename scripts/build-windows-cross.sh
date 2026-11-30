@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-runner=${YEYU_WINDOWS_RUNNER:-cargo-xwin}
+runner=${INKLETTER_WINDOWS_RUNNER:-cargo-xwin}
 command -v "$runner" >/dev/null
 command -v makensis >/dev/null
 

@@ -429,7 +429,7 @@ function openSettings(modals: DialogPresenter, options: {
       status.hidden = false
     } finally {
       fields.disabled = submit.disabled = false
-      if (options.keepOpen && dialog.isConnected && !dialog.contains(document.activeElement)) submit.focus({ preventScroll: true })
+      if (options.keepOpen && dialog.isConnected && !dialog.contains(dialog.ownerDocument.activeElement)) submit.focus({ preventScroll: true })
     }
   })
   dialog.append(header, fields, status, footer)

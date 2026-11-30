@@ -1,4 +1,4 @@
-package io.yeyu.markdown
+package io.inkletter.markdown
 
 import android.app.Activity
 import android.content.Intent
@@ -72,9 +72,12 @@ class MarkdownDocuments(private val activity: Activity) : Plugin(activity) {
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
             if (name == null) {
                 // 部分文件提供方把 .md 上报为普通文本或二进制，打开时由 Rust 验证 UTF-8。
+                // 传入 `*/*` 时（例如 AI 附件选择图片/PDF/Office）放开 MIME 过滤。
                 intent.type = "*/*"
-                intent.putExtra(Intent.EXTRA_MIME_TYPES, args.mime?.let { arrayOf(it, "text/plain", "application/octet-stream") }
-                    ?: arrayOf("text/*", "application/octet-stream"))
+                if (args.mime != "*/*") {
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES, args.mime?.let { arrayOf(it, "text/plain", "application/octet-stream") }
+                        ?: arrayOf("text/*", "application/octet-stream"))
+                }
                 intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, args.multiple)
             } else {
                 intent.type = args.mime ?: "text/markdown"
@@ -139,21 +142,27 @@ class MarkdownDocuments(private val activity: Activity) : Plugin(activity) {
             val resolver = activity.contentResolver
             val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
-            val markdownExtensions = setOf("md", "markdown", "mdown", "mkd")
+            val markdownExtensions = setOf(
+                "md", "markdown", "mdown", "mkd", "mkdn", "mdwn", "mdtxt", "mdtext", "text", "txt", "rmd", "qmd", "mdx"
+            )
+            val ignoredDirs = setOf(".git", "node_modules", "target", ".DS_Store")
             val entries = JSONArray()
             var visited = 0
             fun scan(id: String, prefix: String, depth: Int) {
+                if (depth > 24) return
                 val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
                 resolver.query(children, columns, null, null, null)?.use { cursor ->
                     while (cursor.moveToNext()) {
-                        require(++visited <= 4096 && depth <= 24) { "目录项过多，请打开更具体的文件夹" }
-                        val name = cursor.getString(1)
+                        require(++visited <= 4096) { "目录项过多，请打开更具体的文件夹" }
+                        val docId = cursor.getString(0) ?: continue
+                        val name = cursor.getString(1)?.takeIf { it.isNotEmpty() } ?: continue
+                        if (name in ignoredDirs || name.startsWith('.')) continue
                         val path = prefix + name
                         val mime = cursor.getString(2)
                         val image = imageMime(name, mime) != null
-                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) scan(cursor.getString(0), "$path/", depth + 1)
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) scan(docId, "$path/", depth + 1)
                         else if (image || (name.contains('.') && name.substringAfterLast('.').lowercase() in markdownExtensions)) {
-                            val uri = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0))
+                            val uri = DocumentsContract.buildDocumentUriUsingTree(tree, docId)
                             val entry = JSObject().put("uri", uri.toString()).put("path", path).put("name", name)
                             if (image) entry.put("kind", "image")
                             entries.put(entry)
@@ -228,10 +237,20 @@ class MarkdownDocuments(private val activity: Activity) : Plugin(activity) {
             webView.settings.allowFileAccess = false
             webView.settings.allowContentAccess = false
             webView.webViewClient = object : WebViewClient() {
-                private var started = false
+                private var settled = false
+                override fun onReceivedError(
+                    view: WebView,
+                    request: android.webkit.WebResourceRequest,
+                    error: android.webkit.WebResourceError
+                ) {
+                    if (settled || !request.isForMainFrame) return
+                    settled = true
+                    view.destroy()
+                    invoke.reject("无法加载打印内容")
+                }
                 override fun onPageFinished(view: WebView, url: String) {
-                    if (started) return
-                    started = true
+                    if (settled) return
+                    settled = true
                     try {
                         val manager = activity.getSystemService(PrintManager::class.java)
                             ?: error("设备没有可用的打印服务")
@@ -278,7 +297,7 @@ class MarkdownDocuments(private val activity: Activity) : Plugin(activity) {
         try {
             val file = File(invoke.parseArgs(UpdateArgs::class.java).path).canonicalFile
             require(file.parentFile == File(activity.cacheDir, "updates").canonicalFile &&
-                file.name.startsWith("Yeyu_") && file.name.endsWith("_android-arm64.apk") && file.isFile) {
+                file.name.startsWith("Inkletter_") && file.name.endsWith("_android-arm64.apk") && file.isFile) {
                 "找不到已校验的墨笺安装包"
             }
             // Android 8 起，由用户为当前应用授权安装来源。回到墨笺后可直接打开已下载的 APK。

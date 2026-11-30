@@ -1,1 +1,1 @@
-declare const __YEYU_QA__: boolean
+declare const __INKLETTER_QA__: boolean

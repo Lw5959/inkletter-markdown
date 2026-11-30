@@ -1,6 +1,6 @@
 import type { WorkspaceEntry } from '../contracts'
 import { bindContextMenu, buttonCommand, closeContextMenu, copyCommand, isContextMenuTarget } from './context-menu'
-import { el, filterWorkspaceFiles, flattenWorkspaceFiles, type FlatFileEntry } from './helpers'
+import { el, filterWorkspaceFiles, flattenWorkspaceFiles, isDomElement, type FlatFileEntry } from './helpers'
 import { icons } from './icons'
 import { openDesktopWindow } from './desktop-window'
 import {
@@ -50,7 +50,7 @@ export class ModalManager {
       if (event.key === 'Escape') {
         // 先关闭展开的选项列表，快捷键录制也有自己的取消处理。
         if (this.activeDialog.dataset.recording === 'true') return
-        if (event.target instanceof Element && event.target.closest('[role="combobox"][aria-expanded="true"]')) return
+        if (isDomElement(event.target) && event.target.closest('[role="combobox"][aria-expanded="true"]')) return
         event.preventDefault()
         event.stopPropagation()
         this.close()

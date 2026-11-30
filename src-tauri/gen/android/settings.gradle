@@ -5,7 +5,7 @@ apply from: 'tauri.settings.gradle'
 // 在项目 Gradle 缓存适配 Tauri 的 Android 库，保留 crate 的原始文件和依赖。
 def tauri = project(':tauri-android')
 def upstream = tauri.projectDir
-def adapter = file('.gradle/yeyu-tauri-android/' + upstream.parentFile.parentFile.name)
+def adapter = file('.gradle/inkletter-tauri-android/' + upstream.parentFile.parentFile.name)
 def stageFile = { File dest, byte[] content ->
     dest.parentFile.mkdirs()
     if (!dest.isFile() || !Arrays.equals(dest.bytes, content)) dest.bytes = content

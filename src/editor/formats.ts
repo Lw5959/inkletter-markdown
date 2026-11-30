@@ -11,6 +11,19 @@ const prefixes = {
   'bullet-list': '- ', 'ordered-list': '1. ', task: '- [ ] ',
 } as const
 
+function clearInline(value: string) {
+  let result = value.replace(/^(?:#{1,6}|>|[-+*](?: \[[ xX]\])?|\d+[.)]) +/gm, '')
+  for (let pass = 0; pass < 4; pass++) {
+    const next = result
+      .replace(/(\*\*|__|~~|==|`+|\*|_|~|\^)(.+?)\1/g, '$2')
+      .replace(/<u>(.*?)<\/u>/gi, '$1')
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    if (next === result) break
+    result = next
+  }
+  return result
+}
+
 function ticks(value: string, minimum: number) {
   let length = minimum
   for (const match of value.matchAll(/`+/g)) length = Math.max(length, match[0].length + 1)
@@ -20,10 +33,20 @@ function ticks(value: string, minimum: number) {
 export function applyFormat(kind: EditorFormat, value: string, eol: string) {
   if (kind in inline) {
     let [before, after]: readonly [string, string] = inline[kind as keyof typeof inline]
-    if (kind === 'inline-code' && value.includes('`')) {
-      const delimiter = ticks(value, 1)
-      before = delimiter + ' '
-      after = ' ' + delimiter
+    if (kind === 'inline-code') {
+      // 先判断是否已被成对反引号包裹，避免解包前先升级定界符导致反引号不断翻倍。
+      const wrapped = /^(`+)([\s\S]*?)\1$/.exec(value)
+      if (wrapped) {
+        const inner = wrapped[2]
+        const text = inner.length >= 2 && inner.startsWith(' ') && inner.endsWith(' ') && inner.trim()
+          ? inner.slice(1, -1) : inner
+        return { text, start: 0, end: text.length }
+      }
+      if (value.includes('`')) {
+        const delimiter = ticks(value, 1)
+        before = delimiter + ' '
+        after = ' ' + delimiter
+      }
     }
     if (value.startsWith(before) && value.endsWith(after) && value.length >= before.length + after.length) {
       const text = value.slice(before.length, -after.length)
@@ -52,11 +75,7 @@ export function applyFormat(kind: EditorFormat, value: string, eol: string) {
     rule: ['', '---', ''],
     toc: ['', '[TOC]', ''],
     footnote: ['[^note]: ', value || '脚注内容', ''],
-    clear: ['', value
-      .replace(/^(?:#{1,6}|>|[-+*](?: \[[ xX]\])?|\d+[.)]) +/gm, '')
-      .replace(/(\*\*|__|~~|`+|\*|_)(.+?)\1/g, '$2')
-      .replace(/<u>(.*?)<\/u>/gi, '$1')
-      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1'), ''],
+    clear: ['', clearInline(value), ''],
   }[kind as Exclude<EditorFormat, keyof typeof inline | keyof typeof prefixes>]
   const prefix = before.replace(/\n/g, eol)
   const content = kind === 'code-block' || (value && (kind === 'math' || kind === 'mermaid' || kind === 'footnote' || kind === 'clear'))

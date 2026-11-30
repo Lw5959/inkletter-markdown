@@ -13,13 +13,13 @@ const config = await readConfig('tauri.conf.json')
 const windows = (await readConfig('tauri.windows.conf.json')).bundle.windows
 const metadata = JSON.parse(execFileSync('cargo', ['metadata', '--no-deps', '--format-version', '1'], { cwd: source }))
 const target = join(metadata.target_directory, 'x86_64-pc-windows-msvc', 'release')
-const cache = resolve(process.env.YEYU_NSIS_CACHE ?? join(metadata.target_directory, 'release-tools', 'nsis-2.12.6'))
+const cache = resolve(process.env.INKLETTER_NSIS_CACHE ?? join(metadata.target_directory, 'release-tools', 'nsis-2.12.6'))
 const output = join(target, 'bundle', 'nsis')
-const temp = await mkdtemp(join(tmpdir(), 'yeyu-nsis-'))
+const temp = await mkdtemp(join(tmpdir(), 'inkletter-nsis-'))
 const version = config.version
 const name = config.productName
 const installer = `${name}_${version}_x64-setup.exe`
-const binary = 'yeyu.exe'
+const binary = 'inkletter.exe'
 const templateBase = 'https://raw.githubusercontent.com/tauri-apps/tauri/tauri-cli-v2.12.6/crates/tauri-bundler/src/bundle/windows/nsis/'
 const inputs = {
   'installer.nsi': [templateBase + 'installer.nsi', 'd00089d3b1a2c4a30d7b6e098079100cb8f25e980f84d4515aca4597b95e967d'],
@@ -76,8 +76,8 @@ try {
   const folders = [...ancestors].sort((a, b) => b.length - a.length).map(nsisString)
   await copyFile(resolve(source, windows.nsis.installerHooks), join(temp, 'markdown.nsh'))
   const data = {
-    product_name: name, version, version_with_build: version + '.0', manufacturer: 'yeyu',
-    bundle_id: config.identifier, arch: 'x64', main_binary_name: 'yeyu', main_binary_path: binary,
+    product_name: name, version, version_with_build: version + '.0', manufacturer: 'Inkletter',
+    bundle_id: config.identifier, arch: 'x64', main_binary_name: 'inkletter', main_binary_path: binary,
     homepage: 'https://github.com/Lw5959/inkletter-markdown', out_file: installer, estimated_size: Math.ceil(size / 1024),
     installer_hooks: 'markdown.nsh', install_mode: windows.nsis.installMode,
     additional_plugins_path: '.', compression: 'lzma', display_language_selector: 'false',

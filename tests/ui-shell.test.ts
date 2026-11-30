@@ -6,15 +6,15 @@ import { createServer, type ViteDevServer } from 'vite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { AiSettings, Theme } from '../src/contracts'
 
-const useWebKit = process.env.YEYU_TEST_WEBKIT === '1'
-const browserPath = process.env.YEYU_CHROME || (platform() === 'darwin'
+const useWebKit = process.env.INKLETTER_TEST_WEBKIT === '1'
+const browserPath = process.env.INKLETTER_CHROME || (platform() === 'darwin'
   ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   : '/usr/bin/chromium')
 
 const hasBrowser = existsSync(useWebKit ? webkit.executablePath() : browserPath)
 
 function importedThemes() {
-  const directory = process.env.YEYU_TEST_THEME_SNAPSHOTS
+  const directory = process.env.INKLETTER_TEST_THEME_SNAPSHOTS
   return directory ? readdirSync(directory, { withFileTypes: true }).filter(entry => entry.isDirectory())
     .map(entry => JSON.parse(readFileSync(join(directory, entry.name, 'theme.json'), 'utf8')) as Theme) : []
 }
@@ -511,7 +511,7 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
     ], 'dark'))
     const paper = page.locator('.document-theme')
     expect(await paper.evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgb(24, 26, 32)')
-    expect(await page.locator('html').getAttribute('data-yeyu-appearance')).toBe('dark')
+    expect(await page.locator('html').getAttribute('data-inkletter-appearance')).toBe('dark')
     const scrollbar = () => paper.evaluate(element => ({
       width: getComputedStyle(element, '::-webkit-scrollbar').width,
       track: getComputedStyle(element, '::-webkit-scrollbar-track').backgroundColor,
@@ -540,7 +540,7 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
     expect(lightBar.thumb).not.toBe(darkBar.thumb)
     expect(lightBar.track).toBe(darkBar.track)
     expect(await page.evaluate(() => (window as unknown as Record<string, any>).__test.nativeThemes)).toEqual(['dark', null])
-    expect(await page.locator('html').getAttribute('data-yeyu-appearance')).toBe('light')
+    expect(await page.locator('html').getAttribute('data-inkletter-appearance')).toBe('light')
     expect(await page.locator('.yy-left-panel').evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgb(255, 255, 255)')
     expect(await paper.evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgb(255, 255, 255)')
     expect(await paper.evaluate(element => getComputedStyle(element).color)).toBe('rgb(34, 34, 34)')
@@ -550,7 +550,7 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
     expect(await editorFont.evaluate(element => getComputedStyle(element).fontFamily)).toContain('monospace')
     await expect.poll(() => page.locator('.yy-seg-tab.is-active').first().evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgb(237, 237, 237)')
     await page.emulateMedia({ colorScheme: 'dark' })
-    await expect.poll(() => page.locator('html').getAttribute('data-yeyu-appearance')).toBe('dark')
+    await expect.poll(() => page.locator('html').getAttribute('data-inkletter-appearance')).toBe('dark')
     expect(await paper.evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgb(32, 32, 32)')
     await page.emulateMedia({ colorScheme: 'light' })
   })
@@ -587,7 +587,7 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
         shell.setThemes(builtinThemes, id)
         shell.setTitlebar({ material: 'frosted' })
       }, id)
-      expect(await page.locator('html').getAttribute('data-yeyu-appearance')).toBe(colorScheme)
+      expect(await page.locator('html').getAttribute('data-inkletter-appearance')).toBe(colorScheme)
       expect((await tint('.yy-topbar'))[3]).toBeLessThan(255)
       await page.evaluate(() => (window as unknown as Record<string, any>).__test.shell.setTitlebar({ material: 'liquid' }))
       expect((await tint('.yy-topbar'))[3]).toBeLessThan(255)
@@ -669,7 +669,7 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
     expect(imported.accentContrast).toBeGreaterThanOrEqual(4.5)
     await page.evaluate(() => (window as unknown as Record<string, any>).__test.shell.setThemes([], 'default'))
     expect(await page.locator('.yy-left-panel').evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgb(255, 255, 255)')
-    expect(await page.locator('html').getAttribute('data-yeyu-theme')).toBeNull()
+    expect(await page.locator('html').getAttribute('data-inkletter-theme')).toBeNull()
   }, 15_000)
 
   it('挂载外壳、文档容器状态、主题作用域隔离与切换', async () => {
@@ -2135,7 +2135,7 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
       await dialog.getByRole('button', { name: 'GitHub', exact: true }).click()
       await expect.poll(() => page.evaluate('window.__updates.packageSource')).toBe('github')
       await dialog.getByRole('button', { name: '关闭' }).click()
-      await page.evaluate('localStorage.removeItem("yeyu.update.source.v1")')
+      await page.evaluate('localStorage.removeItem("inkletter.update.source.v1")')
     } finally {
       await page.unroute(api)
     }
@@ -2249,12 +2249,12 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
       const box = (await themePage.boundingBox())!
       expect(box.y + box.height).toBeLessThanOrEqual(420)
       await themePage.getByRole('button', { name: '石墨' }).click()
-      expect(await page.locator('html').getAttribute('data-yeyu-appearance')).toBe('dark')
+      expect(await page.locator('html').getAttribute('data-inkletter-appearance')).toBe('dark')
 
       await page.getByRole('button', { name: '文档主题', exact: true }).click()
       const more = page.getByRole('button', { name: '更多操作' })
       const menu = page.getByRole('region', { name: '文档操作' })
-      const back = () => page.evaluate(() => window.dispatchEvent(new Event('yeyu:android-back', { cancelable: true })))
+      const back = () => page.evaluate(() => window.dispatchEvent(new Event('inkletter:android-back', { cancelable: true })))
       expect(await themePage.getByRole('button', { name: '石墨' }).getAttribute('aria-pressed')).toBe('true')
       expect(await back()).toBe(false)
       await themePage.waitFor({ state: 'hidden' })
@@ -2669,10 +2669,10 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
       await phone.goto(`${baseUrl}/mobile.html`)
       const nativeBack = () => phone.evaluate('window.__backStates.at(-1)')
       const gesture = (phase: 'start' | 'progress' | 'cancel', progress = 0, edge = 'left') => phone.evaluate(detail => {
-        window.dispatchEvent(new CustomEvent('yeyu:android-back-gesture', { detail }))
+        window.dispatchEvent(new CustomEvent('inkletter:android-back-gesture', { detail }))
       }, { phase, progress, edge })
-      const back = () => phone.evaluate(() => window.dispatchEvent(new Event('yeyu:android-back', { cancelable: true })))
-      const preview = phone.locator('[data-yeyu-back-preview]')
+      const back = () => phone.evaluate(() => window.dispatchEvent(new Event('inkletter:android-back', { cancelable: true })))
+      const preview = phone.locator('[data-inkletter-back-preview]')
       const transform = () => preview.evaluate(element => {
         const matrix = new DOMMatrix(getComputedStyle(element).transform)
         return { x: matrix.m41, scale: matrix.m11 }
@@ -2713,7 +2713,7 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
       await gesture('progress', .6, 'right')
       expect((await transform()).x).toBeLessThan(0)
       expect(await phone.locator('section[aria-label="AI 写作助手"]').evaluate(layer => layer.hasAttribute('inert'))).toBe(true)
-      expect(await phone.evaluate(() => [0, 1].map(() => window.dispatchEvent(new Event('yeyu:android-back', { cancelable: true })))))
+      expect(await phone.evaluate(() => [0, 1].map(() => window.dispatchEvent(new Event('inkletter:android-back', { cancelable: true })))))
         .toEqual([false, false])
       await models.waitFor({ state: 'detached' })
       await writing.waitFor()
@@ -3267,7 +3267,7 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
       const { shell } = (window as unknown as Record<string, any>).__test
       shell.setMcp({
         workspaceAllowed: false,
-        command: 'yeyu-mcp --workspace /ws',
+        command: 'inkletter-mcp --workspace /ws',
         proposals: 2,
         result: '{"ok":true}',
         error: '',
@@ -3373,13 +3373,13 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
     const summary = await page.evaluate(() => {
       const { shell, actions } = (window as unknown as Record<string, any>).__test
       const countBeforeDestroy = actions.length
-      const stored = localStorage.getItem('yeyu.shortcuts.v1')
+      const stored = localStorage.getItem('inkletter.shortcuts.v1')
       shell.destroy()
       return {
         stored,
         countBeforeDestroy,
         actions: [...actions],
-        hasThemeStyleAfterDestroy: Boolean(document.querySelector('style[data-yeyu-theme]')),
+        hasThemeStyleAfterDestroy: Boolean(document.querySelector('style[data-inkletter-theme]')),
       }
     })
 

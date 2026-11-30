@@ -3,8 +3,8 @@ use tauri::{
     menu::{AboutMetadata, HELP_SUBMENU_ID, Menu, MenuEvent, SubmenuBuilder, WINDOW_SUBMENU_ID},
 };
 
-const HIDE_APP: &str = "yeyu:hide-app";
-const MENU_ACTION_EVENT: &str = "yeyu:menu-action";
+const HIDE_APP: &str = "inkletter:hide-app";
+const MENU_ACTION_EVENT: &str = "inkletter:menu-action";
 
 pub fn build(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
     let about = AboutMetadata {

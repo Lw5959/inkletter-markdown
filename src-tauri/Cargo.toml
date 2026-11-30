@@ -1,5 +1,5 @@
 [package]
-name = "yeyu"
+name = "inkletter"
 version = "0.2.28"
 edition = "2024"
 description = "A Markdown editor for desktop and Android"
@@ -7,7 +7,7 @@ license = "MIT"
 repository = "https://github.com/Lw5959/inkletter-markdown"
 
 [lib]
-name = "yeyu_android"
+name = "inkletter_android"
 crate-type = ["cdylib", "rlib"]
 
 [build-dependencies]

@@ -39,7 +39,7 @@
 
 在「文件 → 导出为」选择 HTML、PDF、PNG 或文档格式。从「帮助 → 检查更新…」打开更新窗口，可指定 GitHub 或 Gitee，也可勾选「启动时自动检查更新」。
 
-PDF、PNG 使用本机 Chrome、Chromium 或 Edge。若自动查找不到，可设置 `YEYU_CHROME`。DOCX、EPUB、ODT 和 LaTeX 导出需要 Pandoc，可用 `YEYU_PANDOC` 指定它的可执行文件。 [发布及打包说明](releases.md)
+PDF、PNG 使用本机 Chrome、Chromium 或 Edge。若自动查找不到，可设置 `INKLETTER_CHROME`。DOCX、EPUB、ODT 和 LaTeX 导出需要 Pandoc，可用 `INKLETTER_PANDOC` 指定它的可执行文件。 [发布及打包说明](releases.md)
 
 ## Android
 
@@ -101,7 +101,7 @@ PDF、PNG 使用本机 Chrome、Chromium 或 Edge。若自动查找不到，可�
 
 桌面从「编辑 → 插件市场」打开独立插件窗口，Android 从「更多操作 → 插件市场」进入。顶部可切换在线市场、内置插件和已安装插件。「内置插件」可离线安装批量格式化、图片整理、表格排版等插件。桌面还内置 OpenCode 工作区接入。市场可刷新目录或填写其他市场源。[官方插件市场](https://lw5959.github.io/inkletter-plugin-market/) · [OpenCode 使用说明](../examples/plugins/opencode.md)
 
-在「已安装」启用插件后，从「编辑 → 运行插件」执行命令。修改可逐段审阅、应用和撤销。JavaScript 模块与 Rust 编译的 WebAssembly 都使用 `.yeyu-plugin.json` 包，可以从文件安装。安装、启用、更新、停用和卸载即时生效。[插件开发指南](plugins.md) · [搭建和发布市场目录](plugin-market.md)
+在「已安装」启用插件后，从「编辑 → 运行插件」执行命令。修改可逐段审阅、应用和撤销。JavaScript 模块与 Rust 编译的 WebAssembly 都使用 `.inkletter-plugin.json` 包，可以从文件安装。安装、启用、更新、停用和卸载即时生效。[插件开发指南](plugins.md) · [搭建和发布市场目录](plugin-market.md)
 
 ## macOS 标题栏
 

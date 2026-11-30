@@ -15,11 +15,11 @@ let wasInert = false
 
 /** 在同源的原生子窗口挂载面板，继续使用发起窗口的文档状态和事件处理。 */
 export function openDesktopWindow(content: HTMLElement, options: Options) {
-  if (!Reflect.get(window, '__YEYU_DESKTOP_WINDOWS__')) return null
+  if (!Reflect.get(window, '__INKLETTER_DESKTOP_WINDOWS__')) return null
   const width = Math.min(options.width, screen.availWidth)
   const height = Math.min(options.height, screen.availHeight)
   const label = 'panel-' + crypto.randomUUID()
-  const kind = options.modal ? 'yeyu-modal' : 'yeyu-tool'
+  const kind = options.modal ? 'inkletter-modal' : 'inkletter-tool'
   // WebKitGTK 不提供 window.open 的宽高，尺寸与窗口标识一并传给原生入口。
   const child = window.open(`about:blank#${kind}/${label}/${width}/${height}`, '_blank', 'popup')
   if (!child) return null
@@ -39,7 +39,7 @@ export function openDesktopWindow(content: HTMLElement, options: Options) {
   const syncTheme = () => {
     const root = document.documentElement
     doc.documentElement.style.cssText = root.style.cssText
-    for (const name of ['data-yeyu-theme', 'data-yeyu-appearance', 'data-yeyu-motion']) {
+    for (const name of ['data-inkletter-theme', 'data-inkletter-appearance', 'data-inkletter-motion']) {
       const value = root.getAttribute(name)
       if (value === null) doc.documentElement.removeAttribute(name)
       else doc.documentElement.setAttribute(name, value)
@@ -48,7 +48,7 @@ export function openDesktopWindow(content: HTMLElement, options: Options) {
   syncTheme()
   const observer = new MutationObserver(syncTheme)
   observer.observe(document.documentElement, { attributes: true, attributeFilter: [
-    'style', 'data-yeyu-theme', 'data-yeyu-appearance', 'data-yeyu-motion',
+    'style', 'data-inkletter-theme', 'data-inkletter-appearance', 'data-inkletter-motion',
   ] })
   const host = el('div', { className: 'yy-shell yy-native-panel-host' }, content)
   doc.body.replaceChildren(host)
@@ -75,7 +75,7 @@ export function openDesktopWindow(content: HTMLElement, options: Options) {
   const watcher = window.setInterval(() => { if (child.closed) nativeClose() }, 300)
   child.addEventListener('pagehide', nativeClose, { once: true })
   // 系统关闭按钮从原生窗口事件回传，恢复编辑区焦点和弹窗状态。
-  void getCurrentWindow().listen<string>('yeyu:panel-closed', ({ payload }) => {
+  void getCurrentWindow().listen<string>('inkletter:panel-closed', ({ payload }) => {
     if (payload === label) nativeClose()
   }).then(stop => { if (closed) stop(); else unlisten = stop }).catch(() => {})
   return {

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 const [bundles, platform, output] = process.argv.slice(2)
 const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url)))
-const prefix = `Yeyu_${version}_`
+const prefix = `Inkletter_${version}_`
 const files = (await readdir(bundles, { recursive: true })).sort()
 
 async function stage(extension, name, signed = false) {

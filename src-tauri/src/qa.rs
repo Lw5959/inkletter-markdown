@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 pub fn directory() -> Option<PathBuf> {
-    std::env::var_os("YEYU_QA_CASE").map(PathBuf::from)
+    std::env::var_os("INKLETTER_QA_CASE").map(PathBuf::from)
 }
 
 #[tauri::command]

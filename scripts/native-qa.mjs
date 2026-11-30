@@ -15,8 +15,8 @@ const [exe, kind = 'full'] = process.argv.slice(2)
 if (!exe || !['full', 'measure', 'titlebar', 'opencode', 'windows', 'writing-live', 'finder-open', 'vault'].includes(kind)) {
   throw new Error('用法：node scripts/native-qa.mjs <QA 程序> [full|measure|titlebar|opencode|windows|writing-live|finder-open|vault]')
 }
-const folder = mkdtempSync(join(tmpdir(), 'yeyu-native-'))
-const finderBundle = process.platform === 'darwin' ? process.env.YEYU_QA_FINDER_BUNDLE : undefined
+const folder = mkdtempSync(join(tmpdir(), 'inkletter-native-'))
+const finderBundle = process.platform === 'darwin' ? process.env.INKLETTER_QA_FINDER_BUNDLE : undefined
 const root = join(folder, 'workspace')
 const guide = join(root, '验收.md')
 const plainText = join(root, '纯文本.txt')
@@ -51,12 +51,12 @@ writeFileSync(join(dirname(customTheme), 'nested', 'colors.css'), 'body { backgr
 writeFileSync(join(dirname(customTheme), 'base.user.css'), '#write { color: rgb(7, 8, 9); }')
 writeFileSync(join(dirname(customTheme), 'qa.user.css'), '#write { color: rgb(27, 61, 53); }')
 
-const types = ['html', 'pdf', 'png', ...(process.env.YEYU_PANDOC ? ['docx'] : [])]
+const types = ['html', 'pdf', 'png', ...(process.env.INKLETTER_PANDOC ? ['docx'] : [])]
 const exports = Object.fromEntries(types.map(type => [type, join(folder, '实机文档.' + type)]))
 if (exports.docx) exports.imported = join(folder, '导回.md')
-const themes = process.env.YEYU_TEST_THEMES ? JSON.parse(process.env.YEYU_TEST_THEMES) : []
-const plugin = resolve('examples/plugins/trim-lines.yeyu-plugin.json')
-const updatedPlugin = join(folder, 'trim-lines-update.yeyu-plugin.json')
+const themes = process.env.INKLETTER_TEST_THEMES ? JSON.parse(process.env.INKLETTER_TEST_THEMES) : []
+const plugin = resolve('examples/plugins/trim-lines.inkletter-plugin.json')
+const updatedPlugin = join(folder, 'trim-lines-update.inkletter-plugin.json')
 writeFileSync(updatedPlugin, JSON.stringify({ ...JSON.parse(readFileSync(plugin, 'utf8')), version: '1.0.1' }))
 const batchPaths = ['格式一.md', '格式二.md', '格式三.md'].map(name => join(folder, name))
 for (const [index, path] of batchPaths.entries()) writeFileSync(path, '\uFEFF# 第 ' + (index + 1) + ' 章\r\n原段落  \n下一行\r\n')
@@ -69,10 +69,10 @@ const setup = {
   phase: kind, root, guide, mb1, mb10, exports, plugin, updatedPlugin, batchPaths, gallery, plainText,
   finder: !!finderBundle,
   themes: [...themes, { path: customTheme, name: '相对资源与级联夹具' }],
-  typora: process.env.YEYU_TEST_TYPORA ? JSON.parse(process.env.YEYU_TEST_TYPORA) : undefined,
-  typoraConfig: process.env.YEYU_TEST_TYPORA_CONFIG === '1',
-  publicMarket: process.env.YEYU_TEST_PUBLIC_MARKET,
-  model: process.env.YEYU_TEST_MODEL_URL ? { endpoint: process.env.YEYU_TEST_MODEL_URL, name: process.env.YEYU_TEST_MODEL ?? 'yeyu-qwen' } : undefined,
+  typora: process.env.INKLETTER_TEST_TYPORA ? JSON.parse(process.env.INKLETTER_TEST_TYPORA) : undefined,
+  typoraConfig: process.env.INKLETTER_TEST_TYPORA_CONFIG === '1',
+  publicMarket: process.env.INKLETTER_TEST_PUBLIC_MARKET,
+  model: process.env.INKLETTER_TEST_MODEL_URL ? { endpoint: process.env.INKLETTER_TEST_MODEL_URL, name: process.env.INKLETTER_TEST_MODEL ?? 'inkletter-qwen' } : undefined,
 }
 const logfile = (phase) => join(folder, phase + '.log')
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -80,8 +80,8 @@ let child
 let launchFailure
 function boot(phase, details = {}) {
   writeFileSync(report, JSON.stringify({ ...setup, ...details, phase, epoch: Date.now() }))
-  child = spawn(resolve(exe), [], { env: { ...process.env, YEYU_QA_CASE: folder,
-    ...(phase === 'windows' ? { YEYU_QA_NATIVE_PANELS: '1' } : {}),
+  child = spawn(resolve(exe), [], { env: { ...process.env, INKLETTER_QA_CASE: folder,
+    ...(phase === 'windows' ? { INKLETTER_QA_NATIVE_PANELS: '1' } : {}),
   }, stdio: ['ignore', 'pipe', 'pipe'] })
   child.once('error', error => { launchFailure = error })
   // 日志只写入本次临时目录，包含原生加载错误。
@@ -116,7 +116,7 @@ async function serveFixtures(aiFixtureKey) {
   const marketPackages = join(folder, 'market-packages')
   const marketRoot = join(folder, 'market')
   mkdirSync(marketPackages)
-  copyFileSync(updatedPlugin, join(marketPackages, 'trim-lines.yeyu-plugin.json'))
+  copyFileSync(updatedPlugin, join(marketPackages, 'trim-lines.inkletter-plugin.json'))
   execFileSync(process.execPath, ['scripts/build-plugin-market.mjs', marketPackages, marketRoot])
   const marketIndex = readFileSync(join(marketRoot, 'index.json'))
   const packagePath = JSON.parse(marketIndex).plugins[0].download
@@ -192,7 +192,7 @@ async function serveFixtures(aiFixtureKey) {
       }
       return
     }
-    const app = new McpServer({ name: 'test-yeyu-remote', version: '0.1.0' })
+    const app = new McpServer({ name: 'test-inkletter-remote', version: '0.1.0' })
     app.registerTool('ping_sample', { description: 'Return a fixed test message' }, () => ({ content: [{ type: 'text', text: 'pong' }] }))
     app.registerResource('sample', 'notes://sample', { description: 'A Markdown resource', mimeType: 'text/markdown' }, uri =>
       ({ contents: [{ uri: uri.href, mimeType: 'text/markdown', text: '# Test resource' }] }))
@@ -213,7 +213,7 @@ async function serveFixtures(aiFixtureKey) {
 }
 
 async function explicitClient(command) {
-  const client = new Client({ name: 'yeyu-acceptance-client', version: '0.1.0' })
+  const client = new Client({ name: 'inkletter-acceptance-client', version: '0.1.0' })
   await client.connect(new StdioClientTransport(command))
   try {
     const discovered = (await client.listTools()).tools.map(tool => tool.name)
@@ -251,10 +251,10 @@ try {
     boot(kind)
     console.log(JSON.stringify(await result(kind), null, 2))
   } else if (kind === 'finder-open') {
-    assert.ok(finderBundle, '请用 YEYU_QA_FINDER_BUNDLE 指定 QA .app')
-    const warm = process.env.YEYU_QA_FINDER_WARM === '1'
+    assert.ok(finderBundle, '请用 INKLETTER_QA_FINDER_BUNDLE 指定 QA .app')
+    const warm = process.env.INKLETTER_QA_FINDER_WARM === '1'
     writeFileSync(report, JSON.stringify({ ...setup, finderWarm: warm, epoch: Date.now() }))
-    child = spawn('/usr/bin/open', ['-W', '-n', '-a', finderBundle, '--env', 'YEYU_QA_CASE=' + folder,
+    child = spawn('/usr/bin/open', ['-W', '-n', '-a', finderBundle, '--env', 'INKLETTER_QA_CASE=' + folder,
       '--stdout', logfile(kind), '--stderr', logfile(kind), ...(warm ? [] : [guide])], { stdio: 'inherit' })
     child.once('error', error => { launchFailure = error })
     try {
@@ -267,7 +267,7 @@ try {
       execFileSync('/usr/bin/open', ['-a', finderBundle, guide, plainText])
       console.log(JSON.stringify(await result('finder-open'), null, 2))
     } finally {
-      const launch = join(finderBundle, 'Contents', 'MacOS', 'yeyu')
+      const launch = join(finderBundle, 'Contents', 'MacOS', 'inkletter')
       const processes = execFileSync('/bin/ps', ['-axo', 'pid=,comm='], { encoding: 'utf8' }).trim().split('\n')
       for (const line of processes) {
         const found = /^\s*(\d+)\s+(.+)$/.exec(line)
@@ -310,13 +310,13 @@ try {
   } else if (kind === 'opencode') {
     boot(kind)
     const configuration = await result('opencode-config')
-    const [command, ...args] = configuration.v2.mcp.servers.yeyu.command
-    assert.deepEqual(configuration.v1.mcp.yeyu.command, [command, ...args])
+    const [command, ...args] = configuration.v2.mcp.servers.inkletter.command
+    assert.deepEqual(configuration.v1.mcp.inkletter.command, [command, ...args])
     await explicitClient({ command, args })
     console.log(JSON.stringify({ ...configuration, ...await result(kind), stdio: true }, null, 2))
   } else if (kind === 'writing-live') {
-    const configuration = process.env.YEYU_QA_AI_SETTINGS
-    if (!configuration) throw new Error('请指定 YEYU_QA_AI_SETTINGS，使用其中当前模型测试真实写作请求')
+    const configuration = process.env.INKLETTER_QA_AI_SETTINGS
+    if (!configuration) throw new Error('请指定 INKLETTER_QA_AI_SETTINGS，使用其中当前模型测试真实写作请求')
     const { providers, active } = JSON.parse(readFileSync(configuration, 'utf8'))
     const provider = providers?.find(item => item.id === active?.providerId && item.models.includes(active.model))
     if (!provider) throw new Error('配置文件里没有可用的当前模型')
@@ -340,7 +340,7 @@ try {
     writeFileSync(guide, markdown)
     const scope = provider.id + '\n' + provider.endpoint
     const chat = randomUUID()
-    const code = 'YEYU-417-KP'
+    const code = 'INKLETTER-417-KP'
     const messages = [
       { role: 'user', text: `发布会验收识别码是 ${code}。任何精简记录都应准确保留它。` + '验收时用这条记录核对现场投屏和字幕的版本。'.repeat(25) },
       { role: 'assistant', text: `已记录识别码 ${code}，验收负责人是林宁。` + '届时会先检查投屏和字幕，然后核对登记结果。'.repeat(16) },
@@ -350,21 +350,21 @@ try {
     const conversation = { id: chat, scope, title: '压缩验收', messages, summary: '', covered: 0, updated: Date.now() }
     writeFileSync(join(appData, 'ai-conversations.json'), JSON.stringify({ conversations: [conversation], selected: { [scope]: chat } }))
     const cacheFile = join(root, '合成现场记录.txt')
-    const cacheCode = 'YEYU-REC-6219'
+    const cacheCode = 'INKLETTER-REC-6219'
     const topics = ['舞台口播', '灯光方案', '设备巡检', '物料登记', '车辆调度', '系统登出', '仓库交接', '摄影机位']
     const notes = Array.from({ length: 120 }, (_, i) =>
       `样例 ${i + 1} ${topics[i % topics.length]}。请核对版本 ${1007 + i * 23}、登记窗口 ${8 + i % 13} 点和备份编号 ${2003 + i * 37}。所有记录都是用于验证写作功能的虚构样本。 `)
     writeFileSync(cacheFile, `这是缓存验收用虚构记录。主馆通行校验码为 ${cacheCode}。\n\n` + notes.join('\n'))
-    const imageCode = process.env.YEYU_QA_VISION === '1' ? '9472' : undefined
+    const imageCode = process.env.INKLETTER_QA_VISION === '1' ? '9472' : undefined
     boot(kind, { writingLive: { chat, code, markdown, cacheFile, cacheCode, imageCode } })
     const verified = await result(kind, 410_000)
     console.log(JSON.stringify(verified, null, 2))
     assert.equal(verified.agent.passed, true)
     assert.equal(verified.compression.passed, true)
-    if (process.env.YEYU_QA_CACHE === '1') assert.equal(verified.cache.passed, true)
+    if (process.env.INKLETTER_QA_CACHE === '1') assert.equal(verified.cache.passed, true)
     if (imageCode) assert.equal(verified.vision.passed, true)
   } else {
-    const aiFixtureKey = process.env.YEYU_TEST_KEYS === '1' ? 'qa-only-' + randomUUID() : undefined
+    const aiFixtureKey = process.env.INKLETTER_TEST_KEYS === '1' ? 'qa-only-' + randomUUID() : undefined
     remote = await serveFixtures(aiFixtureKey)
     const aiFixture = new URL('/qa-ai', remote.url).href
     const data = join(folder, 'app-data')

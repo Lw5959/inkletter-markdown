@@ -1,6 +1,6 @@
 {
   "apiVersion": 1,
-  "id": "yeyu.trim-lines",
+  "id": "inkletter.trim-lines",
   "name": "清理行尾空白",
   "version": "1.0.0",
   "market": {

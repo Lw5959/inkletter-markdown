@@ -4,12 +4,12 @@ use std::{
     collections::{HashMap, HashSet},
     ops::Range,
 };
-use yeyu_plugin_workflows::{export_commands, line_ending, markdown_options};
+use inkletter_plugin_workflows::{export_commands, line_ending, markdown_options};
 
 export_commands!(update_toc => update_document_toc, remove_toc => remove_document_toc);
 
-const BEGIN: &str = "[yeyu-toc-begin]: #yeyu-toc-begin";
-const END: &str = "[yeyu-toc-end]: #yeyu-toc-end";
+const BEGIN: &str = "[inkletter-toc-begin]: #inkletter-toc-begin";
+const END: &str = "[inkletter-toc-end]: #inkletter-toc-end";
 
 struct Heading {
     title: String,
@@ -24,8 +24,8 @@ fn line_start(source: &str, index: usize) -> bool {
 fn managed_block(source: &str, parser: &Parser<'_>) -> Result<Option<Range<usize>>, ()> {
     let definitions = parser.reference_definitions();
     match (
-        definitions.get("yeyu-toc-begin"),
-        definitions.get("yeyu-toc-end"),
+        definitions.get("inkletter-toc-begin"),
+        definitions.get("inkletter-toc-end"),
     ) {
         (None, None) => Ok(None),
         (Some(begin), Some(end)) => {
@@ -247,7 +247,7 @@ mod tests {
         assert!(output.starts_with("---\r\ntitle: 指南\r\n---\r\n# 指南\r\n"));
         assert_eq!(update_document_toc(&output).unwrap(), output);
         let removed = remove_document_toc(&output).unwrap();
-        assert!(!removed.contains("yeyu-toc-begin"));
+        assert!(!removed.contains("inkletter-toc-begin"));
         assert!(removed.ends_with("## 假标题\r\n```\r\n"));
         let hand_written = format!("{BEGIN}\n\n正文必须保留。\n\n{END}\n\n## 资料");
         assert!(update_document_toc(&hand_written).is_none());

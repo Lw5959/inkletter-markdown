@@ -202,7 +202,7 @@
   padding: var(--yy-safe-top) var(--yy-safe-right) var(--yy-safe-bottom) var(--yy-safe-left);
 }
 
-.yy-mobile [data-yeyu-back-preview] {
+.yy-mobile [data-inkletter-back-preview] {
   border-radius: 16px;
   overflow: hidden;
   box-shadow: var(--yy-shadow-md);

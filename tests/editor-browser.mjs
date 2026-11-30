@@ -4,9 +4,9 @@ import { chromium, webkit } from 'playwright-core'
 import { createServer } from 'vite'
 
 const isWebKit = process.argv.includes('--webkit')
-const chrome = process.env.YEYU_CHROME || (process.platform === 'darwin'
+const chrome = process.env.INKLETTER_CHROME || (process.platform === 'darwin'
   ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/chromium')
-if (!isWebKit && !existsSync(chrome)) throw new Error('请用 YEYU_CHROME 指定 Chrome 可执行文件')
+if (!isWebKit && !existsSync(chrome)) throw new Error('请用 INKLETTER_CHROME 指定 Chrome 可执行文件')
 const server = await createServer({ server: { port: 0, strictPort: false } })
 let browser
 try {

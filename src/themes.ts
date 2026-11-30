@@ -15,10 +15,21 @@ function resourcePath(value: string, owner: string) {
   return path.origin === 'https://theme.invalid' ? decodeURIComponent(path.pathname.slice(1)) : null
 }
 
+/** 解码 CSS 反斜杠转义，避免恶意样式用 `u\72l(...)` 或 `@\69mport` 绕过远程资源过滤。 */
+function decodeCssIdent(value: string) {
+  return value.replace(/\\([0-9a-f]{1,6}\s?|.)/gi, (_match, seq: string) => {
+    if (/^[0-9a-f]/i.test(seq)) {
+      const code = Number.parseInt(seq.trim(), 16)
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ''
+    }
+    return seq
+  })
+}
+
 function argument(node: ValueNode | undefined): string | undefined {
   if (!node) return
   if (node.type === 'string') return node.value
-  if (node.type === 'function' && node.value.toLowerCase() === 'url') {
+  if (node.type === 'function' && decodeCssIdent(node.value).toLowerCase() === 'url') {
     return node.nodes.find(item => item.type === 'string' || item.type === 'word')?.value
   }
 }
@@ -47,10 +58,17 @@ function wrapImport(imported: Root, condition: ValueNode[]) {
 }
 
 export function scopeTheme(css: Root) {
+  // 剥离会污染全局打印布局或自定义属性注册表的顶层规则。
+  css.walkAtRules(rule => {
+    const name = decodeCssIdent(rule.name).toLowerCase()
+    if (name === 'property' || name === 'page') rule.remove()
+  })
   css.walkRules(rule => {
     let parent: typeof rule.parent | Root['parent'] = rule.parent
     while (parent) {
-      if (parent.type === 'atrule' && /keyframes$/i.test(parent.name)) return
+      if (parent.type === 'atrule' && /keyframes$/i.test(decodeCssIdent(parent.name))) return
+      // CSS Nesting 子规则已经位于已限定作用域的父规则下，保留其相对/嵌套选择器。
+      if (parent.type === 'rule') return
       parent = parent.parent
     }
     rule.selector = selectorParser(selectors => {
@@ -99,37 +117,65 @@ export async function importTheme(path: string, installed: readonly Theme[] = []
     const content = await read(assetPath)
     if (content === null) return null
     const root = postcss.parse(content, { from: assetPath })
+    const safeDataUri = /^data:(?:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)|font\/|application\/(?:font|x-font))/i
+    async function inlineResource(target: string) {
+      const relative = resourcePath(target, assetPath)
+      const data = relative ? await read(relative).catch(() => null) : null
+      if (!data || !data.startsWith('data:')) missing.add(target)
+      return data?.startsWith('data:') ? data : 'data:,'
+    }
     const declarations: { parsed: ReturnType<typeof valueParser>; node: import('postcss').Declaration }[] = []
-    root.walkDecls(node => { if (/url\(/i.test(node.value)) declarations.push({ parsed: valueParser(node.value), node }) })
+    root.walkDecls(node => {
+      if (/url\(|image-set\(|\\/i.test(node.value)) declarations.push({ parsed: valueParser(node.value), node })
+    })
     for (const { parsed, node } of declarations) {
       const urls: ValueNode[] = []
-      parsed.walk(value => { if (value.type === 'function' && value.value.toLowerCase() === 'url') urls.push(value) })
+      const imageSets: ValueNode[] = []
+      parsed.walk(value => {
+        if (value.type !== 'function') return
+        const fn = decodeCssIdent(value.value).toLowerCase()
+        if (fn === 'url') {
+          value.value = 'url'
+          urls.push(value)
+        } else if (fn === 'image-set' || fn === '-webkit-image-set') {
+          imageSets.push(value)
+        }
+      })
       for (const url of urls) {
         if (url.type !== 'function') continue
         const target = argument(url)
-        if (!target || target.startsWith('#') || /^data:(?:image\/|font\/|application\/(?:font|x-font))/.test(target)) continue
-        const relative = resourcePath(target, assetPath)
-        const data = relative ? await read(relative) : null
-        if (!data || !data.startsWith('data:')) missing.add(target)
-        url.nodes = [{ type: 'string', quote: '"', value: data?.startsWith('data:') ? data : 'data:,', sourceIndex: 0, sourceEndIndex: 0 }]
+        if (!target || target.startsWith('#') || safeDataUri.test(target)) continue
+        url.nodes = [{ type: 'string', quote: '"', value: await inlineResource(target), sourceIndex: 0, sourceEndIndex: 0 }]
+      }
+      for (const setFn of imageSets) {
+        if (setFn.type !== 'function') continue
+        for (const item of setFn.nodes) {
+          if (item.type !== 'string') continue
+          const target = item.value
+          if (!target || target.startsWith('#') || safeDataUri.test(target)) continue
+          item.value = await inlineResource(target)
+        }
       }
       node.value = parsed.toString()
     }
     const imports: AtRule[] = []
-    root.walkAtRules(/^import$/i, rule => { imports.push(rule) })
+    root.walkAtRules(rule => { if (decodeCssIdent(rule.name).toLowerCase() === 'import') imports.push(rule) })
     for (const rule of imports) {
       const values = valueParser(rule.params).nodes.filter(value => value.type !== 'comment')
       const index = values.findIndex(value => value.type !== 'space')
       const target = argument(values[index])
       const relative = target ? resourcePath(target, assetPath) : null
-      const imported = relative ? await compile(relative, [...ancestors, assetPath]) : null
+      const imported = relative ? await compile(relative, [...ancestors, assetPath]).catch(error => {
+        if (error instanceof Error && error.message.startsWith('主题 CSS 存在循环导入')) throw error
+        return null
+      }) : null
       if (imported) rule.replaceWith(...wrapImport(imported, values.slice(index + 1)))
       else {
         if (target) missing.add(target)
         rule.remove()
       }
     }
-    root.walkAtRules(/^charset$/i, node => { node.remove() })
+    root.walkAtRules(rule => { if (decodeCssIdent(rule.name).toLowerCase() === 'charset') rule.remove() })
     return root
   }
 

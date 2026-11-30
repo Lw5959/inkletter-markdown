@@ -65,7 +65,7 @@ fn chrome() -> Result<PathBuf, String> {
         .map(PathBuf::from),
     );
     executable(
-        "YEYU_CHROME",
+        "INKLETTER_CHROME",
         &[
             "chromium",
             "chromium-browser",
@@ -94,11 +94,14 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
 struct Browser {
     child: Child,
     cache: tempfile::TempDir,
+    stderr_path: PathBuf,
 }
 
 impl Browser {
     fn launch() -> Result<Self, String> {
         let cache = tempfile::tempdir().map_err(err)?;
+        let stderr_path = cache.path().join("chrome.err");
+        let stderr_file = fs::File::create(&stderr_path).map_err(err)?;
         let child = command(chrome()?)
             .args([
                 "--headless=new",
@@ -107,53 +110,89 @@ impl Browser {
                 "--no-default-browser-check",
                 "--no-proxy-server",
                 "--disable-background-networking",
+                "--disable-component-update",
                 "--disable-extensions",
-                "--allow-file-access-from-files",
+                "--disable-gpu",
+                "--disable-sync",
+                "--mute-audio",
+                "--password-store=basic",
+                "--use-mock-keychain",
             ])
             .arg(format!("--user-data-dir={}", cache.path().display()))
             .arg("about:blank")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::from(stderr_file))
             .spawn()
             .map_err(err)?;
-        Ok(Self { child, cache })
+        Ok(Self {
+            child,
+            cache,
+            stderr_path,
+        })
+    }
+
+    fn stderr_hint(&self) -> String {
+        fs::read_to_string(&self.stderr_path)
+            .ok()
+            .and_then(|text| {
+                text.lines()
+                    .rev()
+                    .map(str::trim)
+                    .find(|line| !line.is_empty() && !line.contains("CVDisplayLinkCreateWithCGDisplay"))
+                    .map(|line| line.chars().take(160).collect::<String>())
+            })
+            .unwrap_or_default()
     }
 
     fn connect(&mut self) -> Result<DevTools, String> {
-        let deadline = Instant::now() + Duration::from_secs(12);
+        let deadline = Instant::now() + Duration::from_secs(20);
         let port_file = self.cache.path().join("DevToolsActivePort");
         loop {
             if let Ok(content) = fs::read_to_string(&port_file) {
                 let mut lines = content.lines();
-                let port: u16 = lines
-                    .next()
-                    .and_then(|value| value.parse().ok())
-                    .ok_or("浏览器调试端口无效")?;
-                let endpoint = lines
-                    .next()
-                    .filter(|path| path.starts_with("/devtools/browser/"))
-                    .ok_or("浏览器调试路径无效")?;
-                let tcp = TcpStream::connect_timeout(
-                    &([127, 0, 0, 1], port).into(),
-                    Duration::from_secs(5),
-                )
-                .map_err(err)?;
-                tcp.set_read_timeout(Some(Duration::from_secs(35)))
+                if let (Some(port), Some(endpoint)) = (
+                    lines.next().and_then(|value| value.trim().parse::<u16>().ok()),
+                    lines
+                        .next()
+                        .map(str::trim)
+                        .filter(|path| path.starts_with("/devtools/browser/")),
+                ) {
+                    let tcp = TcpStream::connect_timeout(
+                        &([127, 0, 0, 1], port).into(),
+                        Duration::from_secs(5),
+                    )
                     .map_err(err)?;
-                tcp.set_write_timeout(Some(Duration::from_secs(10)))
-                    .map_err(err)?;
-                let socket = tungstenite::client(format!("ws://127.0.0.1:{port}{endpoint}"), tcp)
-                    .map_err(err)?
-                    .0;
-                return Ok(DevTools {
-                    socket,
-                    next_id: 0,
-                    session: None,
+                    tcp.set_read_timeout(Some(Duration::from_secs(35)))
+                        .map_err(err)?;
+                    tcp.set_write_timeout(Some(Duration::from_secs(10)))
+                        .map_err(err)?;
+                    let socket =
+                        tungstenite::client(format!("ws://127.0.0.1:{port}{endpoint}"), tcp)
+                            .map_err(err)?
+                            .0;
+                    return Ok(DevTools {
+                        socket,
+                        next_id: 0,
+                        session: None,
+                    });
+                }
+            }
+            if let Some(status) = self.child.try_wait().map_err(err)? {
+                let hint = self.stderr_hint();
+                return Err(if hint.is_empty() {
+                    format!("浏览器未能启动导出（退出码 {status}）")
+                } else {
+                    format!("浏览器未能启动导出：{hint}")
                 });
             }
-            if self.child.try_wait().map_err(err)?.is_some() || Instant::now() >= deadline {
-                return Err("浏览器未能启动导出".into());
+            if Instant::now() >= deadline {
+                let hint = self.stderr_hint();
+                return Err(if hint.is_empty() {
+                    "浏览器未能启动导出（等待调试端口超时）".into()
+                } else {
+                    format!("浏览器未能启动导出（超时）：{hint}")
+                });
             }
             std::thread::sleep(Duration::from_millis(30));
         }
@@ -216,6 +255,12 @@ fn export_visual(path: &Path, html: &str, format: &str) -> Result<(), String> {
             .to_owned(),
     );
     dev.call("Page.enable", json!({}))?;
+    dev.call("Network.enable", json!({}))?;
+    // 导出 HTML 已内联资源，屏蔽所有外部网络请求，防止页面外带或挂起。
+    dev.call(
+        "Network.setBlockedURLs",
+        json!({"urls":["http://*","https://*","ws://*","wss://*","ftp://*"]}),
+    )?;
     dev.call(
         "Emulation.setDeviceMetricsOverride",
         json!({"width":1240,"height":900,"deviceScaleFactor":1,"mobile":false}),
@@ -278,7 +323,7 @@ pub async fn export_document(path: PathBuf, html: String, format: String) -> Res
 
 fn pandoc() -> Result<PathBuf, String> {
     executable(
-        "YEYU_PANDOC",
+        "INKLETTER_PANDOC",
         &["pandoc", "pandoc.exe"],
         &[
             PathBuf::from("/opt/homebrew/bin/pandoc"),
@@ -317,16 +362,24 @@ pub async fn pandoc_export(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let folder = path.parent().ok_or("缺少导出目录")?;
-        let tmp = tempfile::NamedTempFile::new_in(folder).map_err(err)?;
+        let folder = if folder.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            folder
+        };
+        let temp = tempfile::NamedTempFile::new_in(folder)
+            .map_err(err)?
+            .into_temp_path();
         let mut process = command(pandoc()?);
         process
             .args([
+                "--sandbox",
                 "--from=markdown+yaml_metadata_block+task_lists",
                 "--standalone",
             ])
             .arg(format!("--to={format}"))
             .arg("--output")
-            .arg(tmp.path())
+            .arg(&temp)
             .stdin(Stdio::piped())
             .stderr(Stdio::piped())
             .stdout(Stdio::null());
@@ -345,8 +398,10 @@ pub async fn pandoc_export(
             return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
         }
         written.map_err(err)?;
-        tmp.as_file().sync_all().map_err(err)?;
-        tmp.persist(&path).map_err(err)?;
+        fs::File::open(&temp)
+            .and_then(|file| file.sync_all())
+            .map_err(err)?;
+        temp.persist(&path).map_err(err)?;
         Ok(())
     })
     .await
@@ -366,6 +421,7 @@ pub async fn pandoc_import(path: PathBuf, destination: PathBuf) -> Result<(), St
         let staging = tempfile::tempdir_in(destination_dir).map_err(err)?;
         let output = command(pandoc()?)
             .current_dir(staging.path())
+            .arg("--sandbox")
             .arg(&path)
             .args([
                 "--to=markdown+yaml_metadata_block+task_lists",
@@ -398,4 +454,24 @@ pub async fn pandoc_import(path: PathBuf, destination: PathBuf) -> Result<(), St
     })
     .await
     .map_err(err)?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visual_export_pdf_and_png_work_with_local_chrome() {
+        if chrome().is_err() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let html = r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>测试</title></head><body><main><article id="write"><h1>标题</h1><p>这是一段导出测试内容。</p></article></main></body></html>"#;
+        let pdf = dir.path().join("out.pdf");
+        let png = dir.path().join("out.png");
+        export_visual(&pdf, html, "pdf").unwrap();
+        export_visual(&png, html, "png").unwrap();
+        assert!(fs::read(&pdf).unwrap().starts_with(b"%PDF"));
+        assert!(fs::read(&png).unwrap().starts_with(&[137, 80, 78, 71]));
+    }
 }

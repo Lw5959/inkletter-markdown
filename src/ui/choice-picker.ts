@@ -1,4 +1,4 @@
-import { el } from './helpers'
+import { el, isDomElement, isDomNode } from './helpers'
 import { icons } from './icons'
 
 export type ChoiceItem = { value: string; label: string; detail?: string; triggerLabel?: string }
@@ -41,13 +41,15 @@ export class ChoicePicker {
     // 下拉列表保留触发器的键盘焦点，用 aria-activedescendant 通知当前选项。
     this.list.addEventListener('pointerdown', event => event.preventDefault())
     this.list.addEventListener('click', event => {
-      if (!(event.target instanceof Element)) return
+      if (!isDomElement(event.target)) return
       const item = event.target.closest<HTMLElement>('[role="option"]')
       if (item) this.accept(Number(item.dataset.index))
     })
   }
 
   private minimumWidth: number
+  private boundDoc: Document | null = null
+  private boundWin: Window | null = null
 
   setItems(items: ChoiceItem[], selection = '') {
     this.close()
@@ -91,9 +93,14 @@ export class ChoicePicker {
     this.button.setAttribute('aria-expanded', 'true')
     this.position()
     this.highlight(selected < 0 ? (last ? this.items.length - 1 : 0) : selected, true)
-    document.addEventListener('pointerdown', this.outside, true)
-    window.addEventListener('resize', this.position)
-    window.addEventListener('scroll', this.position, true)
+    // 监听目标元素所在的文档与窗口，确保在桌面原生独立子窗口中同样响应外部点击和缩放定位。
+    const doc = this.button.ownerDocument
+    const win = doc.defaultView ?? window
+    this.boundDoc = doc
+    this.boundWin = win
+    doc.addEventListener('pointerdown', this.outside, true)
+    win.addEventListener('resize', this.position)
+    win.addEventListener('scroll', this.position, true)
   }
 
   close() {
@@ -101,13 +108,14 @@ export class ChoicePicker {
     this.list.remove()
     this.button.setAttribute('aria-expanded', 'false')
     this.button.removeAttribute('aria-activedescendant')
-    document.removeEventListener('pointerdown', this.outside, true)
-    window.removeEventListener('resize', this.position)
-    window.removeEventListener('scroll', this.position, true)
+    this.boundDoc?.removeEventListener('pointerdown', this.outside, true)
+    this.boundWin?.removeEventListener('resize', this.position)
+    this.boundWin?.removeEventListener('scroll', this.position, true)
+    this.boundDoc = this.boundWin = null
   }
 
   private outside = (event: Event) => {
-    if (!(event.target instanceof Node) || this.button.contains(event.target) || this.list.contains(event.target)) return
+    if (!isDomNode(event.target) || this.button.contains(event.target) || this.list.contains(event.target)) return
     this.close()
   }
 
@@ -116,19 +124,20 @@ export class ChoicePicker {
       this.close()
       return
     }
+    const win = this.button.ownerDocument.defaultView ?? window
     const anchor = this.button.getBoundingClientRect()
     const edge = 8
     const gap = 5
-    const width = Math.min(window.innerWidth - edge * 2, Math.max(this.minimumWidth, anchor.width))
-    const below = window.innerHeight - anchor.bottom - gap - edge
+    const width = Math.min(win.innerWidth - edge * 2, Math.max(this.minimumWidth, anchor.width))
+    const below = win.innerHeight - anchor.bottom - gap - edge
     const above = anchor.top - gap - edge
     const needed = Math.min(280, this.list.scrollHeight)
     const upward = below < needed && above > below
     this.list.style.width = `${width}px`
-    this.list.style.left = `${Math.max(edge, Math.min(anchor.left, window.innerWidth - width - edge))}px`
+    this.list.style.left = `${Math.max(edge, Math.min(anchor.left, win.innerWidth - width - edge))}px`
     this.list.style.maxHeight = `${Math.max(0, Math.min(280, upward ? above : below))}px`
     this.list.style.top = upward ? '' : `${anchor.bottom + gap}px`
-    this.list.style.bottom = upward ? `${window.innerHeight - anchor.top + gap}px` : ''
+    this.list.style.bottom = upward ? `${win.innerHeight - anchor.top + gap}px` : ''
   }
 
   private highlight(index: number, scroll = false) {

@@ -412,7 +412,12 @@ export class McpPanel {
     this.connectionsWrap.replaceChildren()
     if (this.view.connections.length === 0) {
       this.connectionsWrap.append(
-        el('div', { className: 'yy-empty-box', text: '暂未配置 MCP 服务，点击右上角「添加服务」配置本地 stdio 或远端 HTTP 服务。' }),
+        el('div', {
+          className: 'yy-empty-box',
+          text: this.options.remoteOnly
+            ? '暂未配置 MCP 服务，点击右上角「添加服务」配置远端 Streamable HTTP 服务。'
+            : '暂未配置 MCP 服务，点击右上角「添加服务」配置本地 stdio 或远端 HTTP 服务。',
+        }),
       )
       return
     }

@@ -1,4 +1,4 @@
-package io.yeyu.markdown
+package io.inkletter.markdown
 
 import android.os.Bundle
 import android.os.Build
@@ -47,7 +47,7 @@ class MainActivity : TauriActivity() {
       clearBackFrame()
       val webView = surface
       if (webView == null) giveBackToSystem()
-      else webView.evaluateJavascript("window.dispatchEvent(new Event('yeyu:android-back', { cancelable: true }))") {
+      else webView.evaluateJavascript("window.dispatchEvent(new Event('inkletter:android-back', { cancelable: true }))") {
         if (it != "false") giveBackToSystem()
       }
     }
@@ -74,7 +74,7 @@ class MainActivity : TauriActivity() {
     val detail = JSObject().put("phase", phase)
       .put("edge", if (event?.swipeEdge == BackEventCompat.EDGE_RIGHT) "right" else "left")
       .put("progress", event?.progress?.toDouble() ?: 0.0)
-    surface?.evaluateJavascript("window.dispatchEvent(new CustomEvent('yeyu:android-back-gesture', { detail: $detail }))", null)
+    surface?.evaluateJavascript("window.dispatchEvent(new CustomEvent('inkletter:android-back-gesture', { detail: $detail }))", null)
   }
 
   private fun giveBackToSystem() {
@@ -117,7 +117,7 @@ class MainActivity : TauriActivity() {
         .put("bottom", ((safe.bottom - keyboard.bottom).coerceAtLeast(0)) / density)
       if (webInsets.toString() != next.toString()) {
         webInsets = next
-        surface?.evaluateJavascript("window.dispatchEvent(new CustomEvent('yeyu:insets', { detail: $next }))", null)
+        surface?.evaluateJavascript("window.dispatchEvent(new CustomEvent('inkletter:insets', { detail: $next }))", null)
       }
       WindowInsetsCompat.CONSUMED
     }

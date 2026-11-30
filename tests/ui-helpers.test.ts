@@ -14,6 +14,8 @@ import {
   flattenWorkspaceFiles,
   formatCommandArgs,
   groupDiffParts,
+  isDomElement,
+  isDomNode,
   parseCommandArgs,
 } from '../src/ui/helpers'
 
@@ -39,6 +41,17 @@ describe('快捷键与本地配置', () => {
     expect(formatComboLabel('Mod+Shift+S', true)).toBe('⇧⌘S')
     expect(formatComboLabel('Mod+Shift+S', false)).toBe('Ctrl+Shift+S')
     expect(formatComboLabel('F8', true)).toBe('F8')
+    expect(parseCombo('Mod++')).toEqual({
+      mod: true,
+      ctrl: false,
+      meta: false,
+      alt: false,
+      shift: false,
+      key: '+',
+    })
+    expect(isDomElement({ nodeType: 1, closest: () => null })).toBe(true)
+    expect(isDomElement({ nodeType: 3 })).toBe(false)
+    expect(isDomNode({ nodeType: 3 })).toBe(true)
   })
 
   it('匹配按键时忽略输入法组合并区分表单上下文', () => {

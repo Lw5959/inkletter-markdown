@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-#include "yeyu.h"
+#include "inkletter.h"
 
 static Byte input[MAX_TEXT];
 static Byte output[MAX_TEXT];

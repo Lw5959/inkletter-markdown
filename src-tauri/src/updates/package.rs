@@ -138,7 +138,7 @@ impl Release {
         if version <= *installed || !version.pre.is_empty() {
             return Ok(None);
         }
-        let name = format!("Yeyu_{version}_{PACKAGE_SUFFIX}");
+        let name = format!("Inkletter_{version}_{PACKAGE_SUFFIX}");
         let url = format!("{RELEASES}/{}/{name}", self.tag_name);
         // 文件名、版本和地址同时匹配，摘要由同一次发布查询提供。
         let asset = self
@@ -169,7 +169,7 @@ impl MirrorRelease {
         if version <= *installed || !version.pre.is_empty() {
             return Ok(None);
         }
-        let name = format!("Yeyu_{version}_{PACKAGE_SUFFIX}");
+        let name = format!("Inkletter_{version}_{PACKAGE_SUFFIX}");
         let asset = self
             .packages
             .remove(PACKAGE_SUFFIX)
@@ -193,17 +193,17 @@ impl MirrorRelease {
 async fn github(app: &AppHandle, client: &Client) -> Result<Option<Package>, String> {
     let release = client
         .get(LATEST)
-        .header(header::USER_AGENT, "Yeyu-Updater")
+        .header(header::USER_AGENT, "Inkletter-Updater")
         .header(header::ACCEPT, "application/vnd.github+json")
         .timeout(CHECK_TIMEOUT)
         .send()
         .await
-        .map_err(err)?
+        .map_err(|error| err(error.without_url()))?
         .error_for_status()
-        .map_err(err)?
+        .map_err(|error| err(error.without_url()))?
         .json::<Release>()
         .await
-        .map_err(err)?;
+        .map_err(|error| err(error.without_url()))?;
     release.package(&app.package_info().version)
 }
 
@@ -217,7 +217,11 @@ fn gitee_raw_redirect(url: &Url, location: &str) -> Option<Url> {
 }
 
 async fn feed_bytes(client: &Client, url: Url) -> Result<Vec<u8>, String> {
-    let mut response = client.get(url.clone()).send().await.map_err(err)?;
+    let mut response = client
+        .get(url.clone())
+        .send()
+        .await
+        .map_err(|error| err(error.without_url()))?;
     if response.status().is_redirection() {
         // Gitee 会把 raw 地址跳转到官方存储。只允许同一文件的跳转，避免将 HTML 跳转页当成签名读取。
         let target = response
@@ -226,13 +230,21 @@ async fn feed_bytes(client: &Client, url: Url) -> Result<Vec<u8>, String> {
             .and_then(|value| value.to_str().ok())
             .and_then(|location| gitee_raw_redirect(&url, location))
             .ok_or("Gitee 更新清单跳转地址无效")?;
-        response = client.get(target).send().await.map_err(err)?;
+        response = client
+            .get(target)
+            .send()
+            .await
+            .map_err(|error| err(error.without_url()))?;
     }
     if !response.status().is_success() {
         return Err("无法读取 Gitee 更新清单".into());
     }
     let mut data = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(err)? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| err(error.without_url()))?
+    {
         if data.len() + chunk.len() > MAX_FEED_BYTES {
             return Err("更新清单超过允许大小".into());
         }
@@ -337,7 +349,7 @@ async fn download_response(client: &Client, mut url: Url) -> Result<Response, St
         let response = tokio::time::timeout(READ_TIMEOUT, client.get(url.clone()).send())
             .await
             .map_err(|_| "连接安装包下载超时")?
-            .map_err(err)?;
+            .map_err(|error| err(error.without_url()))?;
         if response.status().is_success() {
             return Ok(response);
         }
@@ -415,7 +427,7 @@ async fn download_package(
     while let Some(chunk) = tokio::time::timeout(READ_TIMEOUT, response.chunk())
         .await
         .map_err(|_| "安装包下载超时")?
-        .map_err(err)?
+        .map_err(|error| err(error.without_url()))?
     {
         received += chunk.len() as u64;
         if received > package.size {
@@ -514,7 +526,7 @@ mod tests {
     use super::*;
 
     fn released_asset() -> Release {
-        let name = format!("Yeyu_9.0.0_{PACKAGE_SUFFIX}");
+        let name = format!("Inkletter_9.0.0_{PACKAGE_SUFFIX}");
         Release {
             tag_name: "v9.0.0".into(),
             body: None,
@@ -554,7 +566,7 @@ mod tests {
             "version": "9.0.0",
             "packages": {
                 (PACKAGE_SUFFIX): {
-                    "url": format!("{GITEE_RELEASES}/v9.0.0/Yeyu_9.0.0_{PACKAGE_SUFFIX}"),
+                    "url": format!("{GITEE_RELEASES}/v9.0.0/Inkletter_9.0.0_{PACKAGE_SUFFIX}"),
                     "size": 1024,
                     "sha256": "a".repeat(64),
                 }

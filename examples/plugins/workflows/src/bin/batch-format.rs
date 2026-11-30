@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use pulldown_cmark::{Event, Parser, Tag};
-use yeyu_plugin_workflows::{
+use inkletter_plugin_workflows::{
     export_commands, line_ending, markdown_options, physical_lines, table_layout,
 };
 

@@ -16,7 +16,7 @@
 `workflow: "images"` 由宿主识别路径、检查文件和写入资源目录。JavaScript 使用宿主给出的内容摘要和扩展名生成稳定的文件名。源码与清单可以单独阅读，打包后用含重复、缺失和外部链接的文档复测预览、取消、应用和再次运行。[JavaScript 源码](image-organizer.mjs) · [插件开发指南](../../docs/plugins.md)
 
 ```sh
-pnpm plugin:pack examples/plugins/image-organizer.yeyu-plugin.json examples/plugins/image-organizer.mjs
+pnpm plugin:pack examples/plugins/image-organizer.inkletter-plugin.json examples/plugins/image-organizer.mjs
 ```
 
 文件归集和链接同步参考了 Obsidian 的 AttachFlow 与 VS Code 的 Markdown Paste。[AttachFlow](https://github.com/Yaozhuwa/AttachFlow) · [Markdown Paste 的图片路径选项](https://github.com/telesoho/vscode-markdown-paste-image/blob/master/README.md)

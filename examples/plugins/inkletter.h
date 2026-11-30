@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
-#ifndef YEYU_PLUGIN_H
-#define YEYU_PLUGIN_H
+#ifndef INKLETTER_PLUGIN_H
+#define INKLETTER_PLUGIN_H
 
 typedef __UINT32_TYPE__ u32;
 typedef __UINT64_TYPE__ u64;

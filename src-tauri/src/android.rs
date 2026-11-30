@@ -19,11 +19,15 @@ use tauri::{Manager, State, Wry, plugin::PluginHandle};
 
 const SESSION: &str = "android-session.json";
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_IMAGE_BYTES: u64 = 12 * 1024 * 1024;
 
 struct Documents {
     plugin: PluginHandle<Wry>,
-    saving: Mutex<()>,
+    saving: tokio::sync::Mutex<()>,
 }
+
+#[derive(Default)]
+struct SessionLock(Mutex<()>);
 
 #[derive(Deserialize)]
 struct Picked {
@@ -75,21 +79,28 @@ impl Documents {
             .plugin
             .run_mobile_plugin("descriptor", json!({ "uri": uri, "write": write }))
             .map_err(err)?;
+        if result.fd < 0 {
+            return Err("文件提供方返回了无效的文件描述符".into());
+        }
         // 原生侧 detachFd 后由 Rust 独占该描述符，File 离开作用域时关闭它。
         let file = unsafe { File::from_raw_fd(result.fd) };
         Ok((file, result))
     }
 }
 
-fn read_bytes(file: &mut File) -> Result<Vec<u8>, String> {
+fn read_bytes_limit(file: &mut File, limit: u64, label: &str) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1)
+    file.take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(err)?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err("Android 版最多打开 32 MiB 的文档".into());
+    if bytes.len() as u64 > limit {
+        return Err(format!("Android 版最多读取 {} MiB 的{label}", limit / (1024 * 1024)));
     }
     Ok(bytes)
+}
+
+fn read_bytes(file: &mut File) -> Result<Vec<u8>, String> {
+    read_bytes_limit(file, MAX_BYTES, "文档")
 }
 
 fn snapshot(uri: String, info: Descriptor, bytes: Vec<u8>) -> Result<Document, String> {
@@ -119,10 +130,13 @@ async fn android_pick(
 }
 
 #[tauri::command]
-async fn android_pick_many(documents: State<'_, Documents>) -> Result<Vec<String>, String> {
+async fn android_pick_many(
+    mime: Option<String>,
+    documents: State<'_, Documents>,
+) -> Result<Vec<String>, String> {
     let result: Picked = documents
         .plugin
-        .run_mobile_plugin("pickDocument", json!({ "multiple": true }))
+        .run_mobile_plugin("pickDocument", json!({ "multiple": true, "mime": mime }))
         .map_err(err)?;
     Ok(result.uris)
 }
@@ -159,7 +173,9 @@ async fn android_print(
 #[tauri::command]
 async fn android_read(uri: String, documents: State<'_, Documents>) -> Result<Document, String> {
     let (mut file, info) = documents.descriptor(&uri, false)?;
-    snapshot(uri, info, read_bytes(&mut file)?)
+    tauri::async_runtime::spawn_blocking(move || snapshot(uri, info, read_bytes(&mut file)?))
+        .await
+        .map_err(err)?
 }
 
 #[tauri::command]
@@ -176,8 +192,12 @@ async fn android_image(uri: String, documents: State<'_, Documents>) -> Result<S
             })
         })
         .ok_or("请选择受支持的图片")?;
-    let bytes = read_bytes(&mut file)?;
-    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = read_bytes_limit(&mut file, MAX_IMAGE_BYTES, "图片")?;
+        Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -195,7 +215,15 @@ fn replace_bytes(file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
     file.seek(SeekFrom::Start(0))?;
     file.write_all(bytes)?;
     file.set_len(bytes.len() as u64)?;
-    file.sync_all()
+    if let Err(error) = file.sync_all()
+        && !matches!(
+            error.kind(),
+            std::io::ErrorKind::InvalidInput | std::io::ErrorKind::Unsupported
+        )
+    {
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -204,53 +232,69 @@ async fn android_write(
     text: String,
     bom: bool,
     expected: Option<String>,
+    overwrite: Option<bool>,
     documents: State<'_, Documents>,
 ) -> Result<Document, WriteError> {
     let bytes = encode(&text, bom);
     if bytes.len() as u64 > MAX_BYTES {
         return Err(WriteError::io("Android 版最多保存 32 MiB 的文档"));
     }
-    let _guard = documents.saving.lock().map_err(WriteError::io)?;
+    let _guard = documents.saving.lock().await;
     let (mut file, info) = documents.descriptor(&uri, true).map_err(WriteError::io)?;
-    // 文件提供方须支持定位。先比较版本，再用同一个描述符修改该文档。
-    file.seek(SeekFrom::Start(0))
-        .map_err(|_| WriteError::io("此文件位置不支持直接保存，请另存副本"))?;
-    let previous = read_bytes(&mut file).map_err(WriteError::io)?;
-    let matches = expected.map_or(previous.is_empty(), |version| version == hash(&previous));
-    if !matches {
-        return Err(WriteError {
-            kind: "conflict",
-            message: "文件已被其他应用修改".into(),
-        });
-    }
-    if previous != bytes {
-        if let Err(error) = replace_bytes(&mut file, &bytes) {
-            // 外部文件提供方不能原子替换。在可写时恢复旧字节，编辑稿仍由应用内部保留。
-            let restored = replace_bytes(&mut file, &previous).is_ok();
-            return Err(WriteError::io(if restored {
-                format!("保存失败，原文件内容已恢复：{error}")
-            } else {
-                format!("保存未完成，编辑稿已保留，请另存副本：{error}")
-            }));
+    let allow_overwrite = overwrite.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        // 文件提供方须支持定位。先比较版本，再用同一个描述符修改该文档。
+        file.seek(SeekFrom::Start(0))
+            .map_err(|_| WriteError::io("此文件位置不支持直接保存，请另存副本"))?;
+        let previous = read_bytes(&mut file).map_err(WriteError::io)?;
+        let matches = allow_overwrite
+            || expected.map_or(previous.is_empty(), |version| version == hash(&previous));
+        if !matches {
+            return Err(WriteError {
+                kind: "conflict",
+                message: "文件已被其他应用修改".into(),
+            });
         }
-    }
-    Ok(Document {
-        uri,
-        name: info.name,
-        version: hash(&bytes),
-        text,
-        bom,
-        writable: info.writable,
+        if previous != bytes {
+            if let Err(error) = replace_bytes(&mut file, &bytes) {
+                // 外部文件提供方不能原子替换。在可写时恢复旧字节，编辑稿仍由应用内部保留。
+                let restored = replace_bytes(&mut file, &previous).is_ok();
+                return Err(WriteError::io(if restored {
+                    format!("保存失败，原文件内容已恢复：{error}")
+                } else {
+                    format!("保存未完成，编辑稿已保留，请另存副本：{error}")
+                }));
+            }
+        }
+        Ok(Document {
+            uri,
+            name: info.name,
+            version: hash(&bytes),
+            text,
+            bom,
+            writable: info.writable,
+        })
     })
+    .await
+    .map_err(WriteError::io)?
 }
 
 #[tauri::command]
-async fn android_load_session(store: State<'_, Store>) -> Result<Value, String> {
+async fn android_load_session(
+    store: State<'_, Store>,
+    lock: State<'_, SessionLock>,
+) -> Result<Value, String> {
+    let _guard = lock.0.lock().map_err(err)?;
     store.read(SESSION)
 }
 
 #[tauri::command]
-async fn android_save_session(session: Value, store: State<'_, Store>) -> Result<(), String> {
+async fn android_save_session(
+    session: Value,
+    store: State<'_, Store>,
+    lock: State<'_, SessionLock>,
+) -> Result<(), String> {
+    let _guard = lock.0.lock().map_err(err)?;
     store.write(SESSION, &session)
 }
 
@@ -322,10 +366,11 @@ async fn visit_link(url: String, documents: State<'_, Documents>) -> Result<(), 
 pub fn run() {
     let documents = tauri::plugin::Builder::<Wry>::new("android-documents")
         .setup(|app, api| {
-            let plugin = api.register_android_plugin("io.yeyu.markdown", "MarkdownDocuments")?;
+            let plugin =
+                api.register_android_plugin("io.inkletter.markdown", "MarkdownDocuments")?;
             app.manage(Documents {
                 plugin,
-                saving: Mutex::new(()),
+                saving: tokio::sync::Mutex::new(()),
             });
             Ok(())
         })
@@ -334,7 +379,9 @@ pub fn run() {
         .plugin(documents)
         .plugin(ai::config::android_credentials())
         .manage(Downloads::default())
+        .manage(SessionLock::default())
         .manage(ai::Jobs::default())
+        .manage(ai::ConversationLock::default())
         .manage(plugins::Plugins::default())
         .manage(plugins::market::Market::default())
         .setup(|app| {

@@ -89,6 +89,7 @@ export async function reviewChanges(
   apply: string, selectFiles: boolean, issues: string[] = [],
   pages?: Pick<ReturnType<typeof createPages>, 'open' | 'back'>,
 ): Promise<Set<string>> {
+  if (!entries.length) return new Set()
   const { element, form, controls } = dialog(title, description)
   element.classList.add('app-review-dialog')
   const selected = new Set(entries.map(entry => entry.path))

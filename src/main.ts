@@ -106,6 +106,8 @@ const shell = mountShell(document.querySelector<HTMLElement>('#app')!, {
     void getCurrentWindow().setTheme(appearance).catch(error => console.error('窗口外观切换失败', error))
   },
 })
+// 桌面端启动默认收起左侧栏、不自动带出上次打开的文件夹，避免空白窗口闪现或残留旧目录。
+shell.setLeftOpen(false)
 const writing = new Writing(view => shell.setAI(view))
 const protocol = new Protocol(view => shell.setMcp(view))
 const stats = new Worker(new URL('./stats.worker.ts', import.meta.url), { type: 'module' })
@@ -139,6 +141,10 @@ stats.onmessage = ({ data }: MessageEvent<{ task: number; doc: number; words: nu
   state.line = data.line
   state.column = data.column
   shell.setState(state)
+}
+// 统计 Worker 异常时立即释放锁，避免后续字数和大纲永久冻结。
+stats.onerror = stats.onmessageerror = () => {
+  statsBusy = false
 }
 
 
@@ -447,11 +453,17 @@ async function afterSave(saved: FileSnapshot, id: number, content: string) {
   update('已保存')
   await checkpoint()
   if (stagedImageMoves.size && !state.dirty) {
-    // 等到文档引用已持久化才移动原图，防止保存失败留下失效链接。
+    // 等到文档引用已持久化才移动原图，防止保存失败留下失效链接；移入废纸篓失败不中断保存。
     const references = imageLinks(content).map(link => localImage(link.url)).filter(link => link !== null)
     const paths = [...stagedImageMoves]
-    stagedImageMoves.clear()
-    if (paths.length) await invoke('image_remove', { paths, references, document: saved.path })
+    if (paths.length) {
+      try {
+        await invoke('image_remove', { paths, references, document: saved.path })
+        stagedImageMoves.clear()
+      } catch (error) {
+        update('文档已保存，但清理原图失败：' + reason(error))
+      }
+    }
   }
   if (state.workspace) await refreshTree()
 }
@@ -473,8 +485,9 @@ async function setWorkspace(path: string | null) {
   path = path ? await invoke<string>('workspace_root', { root: path }) : null
   state.workspace = settings.workspace = path
   shell.setSearchResults([])
+  if (path) shell.setLeftOpen?.(true)
   await Promise.all([refreshTree(), protocol.workspace(path), persist()])
-  update(path ? '已打开工作区' : '')
+  update(path ? '已打开工作区' : '已关闭工作区')
 }
 
 function renderedImage(url: string) {
@@ -482,13 +495,16 @@ function renderedImage(url: string) {
   if (!image) {
     image = resolveImage(state.path, url, settings.remoteImages)
     images.set(url, image)
+    // 解析失败返回空串时不永久缓存，补全图片或开启远程图片后可重新加载。
+    void image.then(value => { if (!value && images.get(url) === image) images.delete(url) })
   }
   return image
 }
 
 async function visit(url: string) {
   if (url.startsWith('#')) {
-    const id = decodeURIComponent(url.slice(1))
+    let id = url.slice(1)
+    try { id = decodeURIComponent(id) } catch { /* 保留原始锚点文本。 */ }
     const heading = outline.find(entry => entry.id === id) ?? editor.getOutline().find(entry => entry.id === id)
     if (heading) editor.select({ anchor: heading.from, head: heading.from })
     return
@@ -501,7 +517,8 @@ async function visit(url: string) {
   const path = localImage(relative)
   if (state.path && path && /\.(?:md|markdown|txt|mdown|mdx|qmd|rmd)$/i.test(path)) {
     const absolute = /^[/\\]|^[a-z]:[/\\]/i.test(path) ? path : await join(await dirname(state.path), path)
-    if (await openPath(absolute) && anchor) await visit('#' + anchor)
+    // 带锚点跳转在当前窗口切换文档，确保能够立即定位目标标题而不是滚动旧文档。
+    if (await openPath(absolute, undefined, !anchor) && anchor) await visit('#' + anchor)
   }
 }
 
@@ -553,8 +570,10 @@ async function manageImages(mode: ImageMode) {
       : '将文档引用的本地图片上传到指定接口。接口需接收名为 file 的字段并返回 url。'
     const value = await readSetting('上传图片', description, endpoint)
     if (!value) return
+    let target: URL
+    try { target = new URL(value) } catch { throw new Error('请输入有效的 http 或 https 上传地址') }
+    if (!['http:', 'https:'].includes(target.protocol)) throw new Error('上传地址须使用 http 或 https 协议')
     if (settings.uploadService === 'picgo' && value !== endpoint) {
-      const target = new URL(value)
       if (!['127.0.0.1', '[::1]', 'localhost'].includes(target.hostname) || target.pathname !== '/upload') settings.uploadService = 'multipart'
     }
     settings.uploadEndpoint = endpoint = value
@@ -706,7 +725,8 @@ async function reviewMcp() {
   const proposal = protocol.proposals[0]
   if (!proposal) return
   if (file?.path !== proposal.path) {
-    await openPath(proposal.path)
+    // 在当前窗口切换至目标文档以便立即弹出 MCP 差异审阅面板。
+    await openPath(proposal.path, undefined, false)
     if (file?.path !== proposal.path) return
   }
   if (file?.version !== proposal.version) {
@@ -800,7 +820,7 @@ async function findAppUpdate(source: UpdateSource) {
     source,
     beforeInstall: checkpoint,
     async save(version) {
-      const path = await save({ defaultPath: `Yeyu_${version}.deb`, filters: [{ name: 'DEB', extensions: ['deb'] }] })
+      const path = await save({ defaultPath: `Inkletter_${version}.deb`, filters: [{ name: 'DEB', extensions: ['deb'] }] })
       if (path) await invoke('update_save_package', { version, path })
       return path
     },
@@ -840,7 +860,7 @@ async function dispatch(action: ShellAction) {
       if (result === 'applied') update('墨笺已是 Markdown 的默认打开方式')
       else if (result === 'systemSettings') update('已打开默认应用设置，请将 .md 和 .markdown 设为墨笺')
       else await choose('设置 Markdown 默认打开方式',
-        '在 Finder 选中 .md 文件，打开「显示简介」，将「打开方式」设为 Yeyu，再点「全部更改」。',
+        '在 Finder 选中 .md 文件，打开「显示简介」，将「打开方式」设为 墨笺，再点「全部更改」。',
         [{ value: 'ok', label: '好', primary: true, autofocus: true }])
       break
     }
@@ -856,6 +876,9 @@ async function dispatch(action: ShellAction) {
       if (path) await setWorkspace(path)
       break
     }
+    case 'close-folder':
+      await setWorkspace(null)
+      break
     case 'save': await saveFile(); break
     case 'save-as': await saveFile(true); break
     case 'reload':
@@ -909,6 +932,21 @@ async function dispatch(action: ShellAction) {
       } finally {
         importingThemes = false
       }
+      break
+    }
+    case 'theme-remove': {
+      const target = themes.find(theme => theme.id === action.id && !theme.swatch)
+      if (!target) break
+      if (!await ask(`确认删除已导入的主题「${target.name}」？`)) break
+      await invoke('theme_remove', { id: target.id })
+      themes = themes.filter(theme => theme.id !== target.id)
+      for (const [path, id] of Object.entries(settings.typoraThemes)) {
+        if (id === target.id) delete settings.typoraThemes[path]
+      }
+      if (settings.theme === target.id) settings.theme = 'default'
+      syncThemeMenu()
+      await persist()
+      update(`已删除主题「${target.name}」`)
       break
     }
     case 'typora-config-import': await migrateTyporaPreferences(); break
@@ -1016,6 +1054,23 @@ async function dispatch(action: ShellAction) {
       if (action.operation.startsWith('replace') && state.presentation.readonly) throw new Error('请先关闭只读模式')
       update(find(editor, action.query, action.operation))
       break
+    case 'find-options':
+      settings.findOptions = action.options
+      await persist()
+      break
+    case 'remote-images': {
+      settings.remoteImages = action.enabled
+      state.remoteImages = action.enabled
+      images.clear()
+      await persist()
+      // 重新应用当前编辑模式，触发已打开文档重新解析远程图片。
+      if (state.mode === 'live') {
+        editor.setMode('source')
+        editor.setMode('live')
+      }
+      update(action.enabled ? '已开启远程图片加载' : '已关闭远程图片加载')
+      break
+    }
     case 'search-workspace': {
       const sequence = ++workspaceSearch
       const root = state.workspace
@@ -1081,9 +1136,11 @@ async function dispatch(action: ShellAction) {
       const path = await invoke<string>('workspace_rename', { root, path: action.path, name: action.name })
       if (state.path === action.path || state.path?.startsWith(action.path + '/') || state.path?.startsWith(action.path + '\\')) {
         const updated = path + state.path.slice(action.path.length)
-        if (file) { file.path = updated; file.name = updated.split(/[/\\]/).pop()! }
+        const updatedName = updated.split(/[/\\]/).pop()!
+        if (file) { file.path = updated; file.name = updatedName }
+        if (recoveryBase) { recoveryBase.path = updated; recoveryBase.title = updatedName }
         state.path = updated
-        state.title = file?.name ?? state.title
+        state.title = updatedName
         images.clear()
         await syncWindow()
         await checkpoint()
@@ -1240,12 +1297,22 @@ async function dispatch(action: ShellAction) {
       if (!item || item.view.id !== action.id || !action.hunks.length) break
       const location = relocate(item.binding, documentId, revision, text())
       if (!location) throw new Error('改稿位置已变化，请基于当前文档重新生成建议')
-      editor.replace(location.from, location.to, chooseHunks(item.view.parts, action.hunks))
-      writing.review(null)
-      if (writing.view.context && writing.view.context.scope !== 'files') writing.clearContext()
-      if (item.mcpId) await protocol.resolve(item.mcpId)
+      const applied = chooseHunks(item.view.parts, action.hunks)
+      const full = item.view.parts.filter(part => part.kind !== 'remove').map(part => part.text).join('')
+      editor.replace(location.from, location.to, applied)
+      const remaining = action.hunks.length < item.view.hunks
+        ? suggestion(item.view.source, item.view.title, bind(documentId, revision, text(), { from: location.from, to: location.from + applied.length }), full, item.mcpId)
+        : null
+      if (remaining?.view.hunks) {
+        writing.review(remaining)
+        update(`已应用所选段落，剩余 ${remaining.view.hunks} 处待审阅`)
+      } else {
+        writing.review(null)
+        if (writing.view.context && writing.view.context.scope !== 'files') writing.clearContext()
+        if (item.mcpId) await protocol.resolve(item.mcpId)
+        update('建议已应用，可撤销')
+      }
       editor.focus()
-      update('建议已应用，可撤销')
       break
     }
     case 'suggestion-dismiss': {
@@ -1405,6 +1472,7 @@ async function migrateTyporaPreferences() {
 
 function applyTypingPreferences() {
   state.autosave = settings.autosave
+  state.remoteImages = settings.remoteImages
   state.documentWidth = settings.documentWidth
   state.presentation.spellcheck = settings.spellcheck
   editor.setPresentation(state.presentation)
@@ -1482,10 +1550,6 @@ async function startup() {
     protocol.configure(settings.mcp)
     const startupTasks = [writing.load(), invoke<PluginInfo[]>('plugin_list').then(setPlugins)]
     if (macTitlebar) startupTasks.push(applyTitlebar(settings.titlebarMaterial === 'frosted' ? 'frosted' : 'liquid'))
-    if (settings.workspace) {
-      state.workspace = settings.workspace
-      startupTasks.push(refreshTree(), protocol.workspace(state.workspace))
-    }
     update()
     applyTypingPreferences()
     update()
@@ -1512,7 +1576,7 @@ async function startup() {
     loaded = true
     update(reason(error))
   }
-  if (__YEYU_QA__) {
+  if (__INKLETTER_QA__) {
     void import('./qa').then(({ runNativeQa }) => runNativeQa({
       editor, state, action: dispatch, openPath, setWorkspace, addTheme: path => addThemes([path]), installPlugin, formatFiles, exportTo,
       saveFile, checkpoint, text, writing, protocol, monitor, shareSelection, setDocument,
@@ -1550,7 +1614,8 @@ async function startup() {
   void getCurrentWebview().onDragDropEvent(event => {
     if (event.payload.type !== 'drop') return
     const { paths, position } = event.payload
-    const target = document.elementFromPoint(position.x / window.devicePixelRatio, position.y / window.devicePixelRatio)
+    const scale = window.devicePixelRatio * (settings.zoom || 1)
+    const target = document.elementFromPoint(position.x / scale, position.y / scale)
     if (paths.length && target?.closest('.yy-ai-pane')) {
       void act({ type: 'ai-attach', paths }).catch(error => update(reason(error)))
       return
@@ -1561,12 +1626,12 @@ async function startup() {
   }).catch(error => update(reason(error)))
 }
 
-if (__YEYU_QA__) void import('./qa').then(({ prepareRecovery }) => prepareRecovery())
-void getCurrentWebviewWindow().listen('yeyu:document-open', () => {
+if (__INKLETTER_QA__) void import('./qa').then(({ prepareRecovery }) => prepareRecovery())
+void getCurrentWebviewWindow().listen('inkletter:document-open', () => {
   void loadWindowRequest()?.catch(error => update(reason(error)))
 }).catch(() => {})
 if (macTitlebar) {
-  void getCurrentWebviewWindow().listen<string>('yeyu:menu-action', ({ payload }) => {
+  void getCurrentWebviewWindow().listen<string>('inkletter:menu-action', ({ payload }) => {
     if (document.querySelector<HTMLElement>('#app')?.inert) return
     switch (payload) {
       case 'check-update': case 'new': case 'open': case 'open-folder': case 'save': case 'save-as': case 'print':

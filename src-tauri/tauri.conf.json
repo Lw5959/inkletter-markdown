@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Yeyu",
+  "productName": "Inkletter",
   "version": "0.2.28",
-  "identifier": "io.yeyu.markdown",
+  "identifier": "io.inkletter.markdown",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://127.0.0.1:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [{ "label": "main", "create": false, "title": "墨笺", "width": 1200, "height": 800, "minWidth": 640, "minHeight": 480, "dragDropEnabled": true }],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src ipc: http://ipc.localhost https://api.github.com; worker-src 'self' blob:; object-src 'none'; base-uri 'none'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src ipc: http://ipc.localhost https://api.github.com; worker-src 'self' blob:; frame-src 'none'; form-action 'self'; object-src 'none'; base-uri 'none'"
     }
   },
   "plugins": {
@@ -29,12 +29,12 @@
     "targets": "all",
     "category": "Productivity",
     "linux": {
-      "deb": { "desktopTemplate": "installer/yeyu.desktop" },
-      "rpm": { "desktopTemplate": "installer/yeyu.desktop" }
+      "deb": { "desktopTemplate": "installer/inkletter.desktop" },
+      "rpm": { "desktopTemplate": "installer/inkletter.desktop" }
     },
     "resources": {
-      "../examples/plugins/LICENSE": "licenses/yeyu-plugins.txt",
-      "../examples/plugins/THIRD-PARTY-NOTICES.txt": "licenses/yeyu-plugin-dependencies.txt",
+      "../examples/plugins/LICENSE": "licenses/inkletter-plugins.txt",
+      "../examples/plugins/THIRD-PARTY-NOTICES.txt": "licenses/inkletter-plugin-dependencies.txt",
       "licenses/plugin-runtime.txt": "licenses/plugin-runtime.txt"
     },
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],

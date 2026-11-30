@@ -6,7 +6,7 @@
 
 ## 开发和重建
 
-源码在 [heading-levels.c](heading-levels.c)，运行包在 [heading-levels.yeyu-plugin.json](heading-levels.yeyu-plugin.json)。`raise_headings` 和 `lower_headings` 分别删减或增加一个起始 `#`。解析检查 `#` 的数量与分隔空白，并复用 [yeyu.h](yeyu.h) 的围栏判断。
+源码在 [heading-levels.c](heading-levels.c)，运行包在 [heading-levels.inkletter-plugin.json](heading-levels.inkletter-plugin.json)。`raise_headings` 和 `lower_headings` 分别删减或增加一个起始 `#`。解析检查 `#` 的数量与分隔空白，并复用 [inkletter.h](inkletter.h) 的围栏判断。
 
 ```sh
 plugin_build=$(mktemp -d)
@@ -15,7 +15,7 @@ clang --target=wasm32-unknown-unknown -ffreestanding -fno-builtin -O2 \
 wasm-ld --no-entry --export-memory --export=alloc --export=raise_headings \
   --export=lower_headings --strip-all "$plugin_build/heading-levels.o" \
   -o "$plugin_build/heading-levels.wasm"
-pnpm plugin:pack examples/plugins/heading-levels.yeyu-plugin.json "$plugin_build/heading-levels.wasm"
+pnpm plugin:pack examples/plugins/heading-levels.inkletter-plugin.json "$plugin_build/heading-levels.wasm"
 ```
 
 测试升降边界、标题末尾的 `#`、标题前的缩进、混合换行，以及围栏内看起来像标题的文字。

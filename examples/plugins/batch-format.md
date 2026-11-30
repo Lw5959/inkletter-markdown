@@ -25,7 +25,7 @@
 rustup target add wasm32-unknown-unknown
 cargo test --locked --manifest-path examples/plugins/workflows/Cargo.toml
 cargo build --locked --release --target wasm32-unknown-unknown --manifest-path examples/plugins/workflows/Cargo.toml --bin batch-format
-pnpm plugin:pack examples/plugins/batch-format.yeyu-plugin.json examples/plugins/workflows/target/wasm32-unknown-unknown/release/batch-format.wasm
+pnpm plugin:pack examples/plugins/batch-format.inkletter-plugin.json examples/plugins/workflows/target/wasm32-unknown-unknown/release/batch-format.wasm
 ```
 
 批量处理和标题空行的工作流参考了 Obsidian Linter，表格排版参考了 VS Code 的 Markdown All in One。[Obsidian Linter 规则](https://github.com/platers/obsidian-linter/blob/master/docs/rules.md) · [Markdown All in One](https://github.com/yzhang-gh/vscode-markdown#github-flavored-markdown)

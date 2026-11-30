@@ -16,7 +16,7 @@ import type {
 } from '../contracts'
 import { AiPanel } from './ai-panel'
 import { createAppearance } from './appearance'
-import { bindContextMenu, closeContextMenu, copyCommand } from './context-menu'
+import { bindContextMenu, closeContextMenu, copyCommand, isContextMenuTarget } from './context-menu'
 import { ModalManager } from './dialogs'
 import { openDesktopWindow } from './desktop-window'
 import { bindEditorMenu } from './editor-menu'
@@ -72,9 +72,7 @@ const FORMAT_COMMANDS: Partial<Record<ShortcutCommandId, EditorFormat>> = {
 }
 
 export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
-  const dispatch = (action: ShellAction) => {
-    void actions.dispatch(action)
-  }
+  const dispatch: ShellActions['dispatch'] = action => actions.dispatch(action)
 
   let state: ShellState = { ...INITIAL_STATE, presentation: { ...INITIAL_STATE.presentation } }
   let workspaceEntries: WorkspaceEntry[] = []
@@ -99,7 +97,7 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
 
   // 文档加载导入的样式，外壳取其中的颜色并沿用自己的控件样式。
   const themeStyle = document.createElement('style')
-  themeStyle.dataset.yeyuTheme = 'true'
+  themeStyle.dataset.inkletterTheme = 'true'
   document.head.append(themeStyle)
 
   // Root shell container
@@ -187,7 +185,8 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
       } else {
         pluginWindow = openDesktopWindow(section, { title, width: 1110, height: 750, onClose: closePlugins })
         pluginWindow?.child.addEventListener('keydown', event => {
-          if (event.key === 'Escape') closePlugins()
+          if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || isContextMenuTarget(event.target)) return
+          closePlugins()
         })
       }
       if (pluginWindow) disposePluginPage = dispose
@@ -386,6 +385,13 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
   const findBar = new FindBar({
     dispatch,
     onClose: focusEditor,
+    getSelectionText: () => {
+      const editor = actions.getEditor?.()
+      if (!editor) return ''
+      const { anchor, head } = editor.getSelection()
+      if (anchor === head) return ''
+      return editor.getMarkdown().slice(Math.min(anchor, head), Math.max(anchor, head))
+    },
   })
   bindEditorMenu(paperEl, {
     editor: () => actions.getEditor?.(), dispatch,
@@ -610,7 +616,7 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
   }
 
   function applyState(next: ShellState) {
-    document.documentElement.dataset.yeyuMotion = next.animations === false ? 'off' : 'on'
+    document.documentElement.dataset.inkletterMotion = next.animations === false ? 'off' : 'on'
     if (next.path !== state.path) pages.closeAll()
     if (next.workspace !== state.workspace && next.workspace !== null && window.innerWidth >= 880) {
       leftPanel.setTab('files')
@@ -766,12 +772,16 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
 
     importShortcutBindings: bindings => shortcuts.importBindings(bindings, isMac),
     setSidebarTab: tab => leftPanel.setTab(tab),
+    setLeftOpen(open: boolean) {
+      leftOpen = open
+      syncLayout()
+    },
     setSidebarWidths: sidebars.set,
     setFindOptions: options => findBar.setOptions(options),
 
     setTitlebar(view) {
       titlebar = view
-      document.documentElement.dataset.yeyuTitlebar = view.material
+      document.documentElement.dataset.inkletterTitlebar = view.material
     },
 
     setAI(view: AiView) {
@@ -801,14 +811,15 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
       if (noticeTimer) clearTimeout(noticeTimer)
       window.removeEventListener('keydown', onWindowKeyDown)
       appearance.destroy()
+      shortcuts.destroy()
       menuBar.destroy()
       leftPanel.destroy()
       sidebars.destroy()
       aiPanel.closePickers()
       modals.destroy()
       closePlugins()
-      if (actions.macTitlebar) delete document.documentElement.dataset.yeyuTitlebar
-      delete document.documentElement.dataset.yeyuMotion
+      if (actions.macTitlebar) delete document.documentElement.dataset.inkletterTitlebar
+      delete document.documentElement.dataset.inkletterMotion
       themeStyle.remove()
       root.replaceChildren()
     },

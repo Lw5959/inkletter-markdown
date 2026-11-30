@@ -17,5 +17,5 @@ CodeMirror 语言数据、Markdown-it、脚注插件、TeXMath、KaTeX、Mermaid
 ## 验证
 
 - `pnpm check`、`pnpm test`、`pnpm build`
-- `node tests/editor-browser.mjs` 使用本机 Chrome，可用 `YEYU_CHROME` 指定路径。脚本验证混合换行替换及撤销、剪贴板、主题选择器、任务、目录跳转后继续输入、表格渲染与单元格编辑、图表、中文 composition 和长文档。
+- `node tests/editor-browser.mjs` 使用本机 Chrome，可用 `INKLETTER_CHROME` 指定路径。脚本验证混合换行替换及撤销、剪贴板、主题选择器、任务、目录跳转后继续输入、表格渲染与单元格编辑、图表、中文 composition 和长文档。
 - 安装 Playwright WebKit 后运行 `node tests/editor-browser.mjs --webkit`。WebKit 使用同一组 DOM 操作。中文 composition 通过 Chrome CDP 合成协议执行，系统输入法与 Tauri 的原生 WKWebView 需在桌面联调时验证。

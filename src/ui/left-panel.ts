@@ -7,7 +7,7 @@ import { icons } from './icons'
 export type LeftTab = 'files' | 'outline' | 'search'
 
 export interface LeftPanelOptions {
-  dispatch: (action: ShellAction) => void
+  dispatch: (action: ShellAction) => void | Promise<string | void>
   modals: ModalManager
   onAfterNavigate: () => void
   onPreviewImage: (entry: WorkspaceEntry) => void
@@ -136,6 +136,7 @@ export class LeftPanel {
         { label: '新建文件夹', icon: icons.folderPlus, run: () => this.promptCreate(true, root) }, null,
         copyCommand('复制路径', root, pane, this.options.notify), this.revealCommand(root),
         buttonCommand('打开其他文件夹…', openFolderBtn),
+        { label: '关闭文件夹', run: () => this.options.dispatch({ type: 'close-folder' }) },
       ]
     }
     bindContextMenu(toolbar, '工作区操作', workspaceMenu, openFolderBtn)
@@ -235,11 +236,16 @@ export class LeftPanel {
       this.searchTimer = null
     }
     const text = this.searchInput.value.trim()
-    this.options.dispatch({ type: 'search-workspace', text, regex: this.searchRegex })
+    const result = this.options.dispatch({ type: 'search-workspace', text, regex: this.searchRegex })
     if (!text) {
       this.searchCountEl.textContent = '输入关键词跨文件搜索'
     } else {
       this.searchCountEl.textContent = `正在检索「${text}」…`
+      void Promise.resolve(result).then(error => {
+        if (error && this.searchInput.value.trim() === text) {
+          this.searchCountEl.textContent = error
+        }
+      })
     }
   }
 

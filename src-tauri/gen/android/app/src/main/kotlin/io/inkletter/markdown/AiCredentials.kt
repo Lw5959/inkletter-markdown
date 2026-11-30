@@ -1,4 +1,4 @@
-package io.yeyu.markdown
+package io.inkletter.markdown
 
 import android.app.Activity
 import android.security.keystore.KeyGenParameterSpec
@@ -31,7 +31,7 @@ class AiCredentialArgs {
 class AiCredentials(private val activity: Activity) : Plugin(activity) {
     private companion object {
         const val STORE = "AndroidKeyStore"
-        const val ALIAS = "io.yeyu.markdown.ai.v1"
+        const val ALIAS = "io.inkletter.markdown.ai.v1"
         const val IV_BYTES = 12
         const val TAG_BITS = 128
         val ACCOUNT = Regex("[a-f0-9-]{36}|[a-f0-9]{64}")

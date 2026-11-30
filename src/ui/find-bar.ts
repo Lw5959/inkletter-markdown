@@ -5,6 +5,7 @@ import { icons } from './icons'
 export interface FindBarOptions {
   dispatch: (action: ShellAction) => void
   onClose: () => void
+  getSelectionText?: () => string
 }
 
 export class FindBar {
@@ -50,10 +51,12 @@ export class FindBar {
 
     this.caseBtn = this.makeToggle(icons.matchCase, '区分大小写', () => {
       this.matchCase = !this.matchCase
+      this.options.dispatch({ type: 'find-options', options: { matchCase: this.matchCase, wholeWord: this.wholeWord } })
       return this.matchCase
     })
     this.wordBtn = this.makeToggle(icons.wholeWord, '全词匹配', () => {
       this.wholeWord = !this.wholeWord
+      this.options.dispatch({ type: 'find-options', options: { matchCase: this.matchCase, wholeWord: this.wholeWord } })
       return this.wholeWord
     })
     this.regexBtn = this.makeToggle(icons.regex, '正则表达式', () => {
@@ -207,6 +210,10 @@ export class FindBar {
   }
 
   open(withReplace = false) {
+    const selected = this.options.getSelectionText?.() ?? ''
+    if (selected && !/[\r\n]/.test(selected) && selected.length <= 200) {
+      this.findInput.value = selected
+    }
     this.isOpen = true
     this.element.removeAttribute('hidden')
     this.setReplaceVisible(withReplace || this.replaceVisible)

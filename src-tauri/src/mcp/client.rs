@@ -1,6 +1,4 @@
 use crate::{ai::configured_endpoint, store::err};
-#[cfg(target_os = "android")]
-use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp::{
     ClientLifecycleMode, ClientServiceExt, RoleClient,
     model::{
@@ -8,7 +6,10 @@ use rmcp::{
         ReadResourceRequestParams,
     },
     service::RunningService,
-    transport::StreamableHttpClientTransport,
+    transport::{
+        StreamableHttpClientTransport,
+        streamable_http_client::StreamableHttpClientTransportConfig,
+    },
 };
 #[cfg(not(target_os = "android"))]
 use rmcp::{ServiceExt, transport::TokioChildProcess};
@@ -20,14 +21,11 @@ use tokio::sync::Mutex;
 
 type Session = RunningService<RoleClient, ()>;
 
-#[cfg_attr(not(target_os = "android"), derive(Default))]
 pub struct Sessions {
     active: Mutex<HashMap<String, Session>>,
-    #[cfg(target_os = "android")]
     http: reqwest::Client,
 }
 
-#[cfg(target_os = "android")]
 impl Sessions {
     pub(crate) fn new(http: reqwest::Client) -> Self {
         Self {
@@ -85,14 +83,11 @@ pub async fn mcp_connect(
             }
             "http" => {
                 let url = configured_endpoint(server.url.as_deref().ok_or("缺少服务器地址")?)?;
-                // Android 复用带公开根证书的 HTTP 客户端，保持模型、市场和 MCP 的验证规则一致。
-                #[cfg(target_os = "android")]
+                // 桌面与 Android 统一复用禁用重定向的共享 HTTP 客户端，防止经 302 绕过端点限制。
                 let transport = StreamableHttpClientTransport::with_client(
                     sessions.http.clone(),
                     StreamableHttpClientTransportConfig::with_uri(url.as_str()),
                 );
-                #[cfg(not(target_os = "android"))]
-                let transport = StreamableHttpClientTransport::from_uri(url.as_str());
                 ().serve_with_lifecycle(
                     transport,
                     ClientLifecycleMode::Auto {
@@ -156,7 +151,10 @@ pub async fn mcp_connect(
     let (session, items) = tokio::time::timeout(Duration::from_secs(20), establish)
         .await
         .map_err(|_| "连接或发现 MCP 能力超时")??;
-    sessions.active.lock().await.insert(id, session);
+    let replaced = sessions.active.lock().await.insert(id, session);
+    if let Some(previous) = replaced {
+        let _ = tokio::time::timeout(Duration::from_secs(3), previous.cancel()).await;
+    }
     Ok(items)
 }
 

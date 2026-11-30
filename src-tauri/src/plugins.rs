@@ -147,6 +147,9 @@ fn program(package: &Package) -> Result<Program<'_>, String> {
         return Err("插件清单包含无效的身份或命令".into());
     }
     if package.commands.iter().any(|command| {
+        if cfg!(target_os = "android") && matches!(command.workflow, Some(CommandWorkflow::Images)) {
+            return true;
+        }
         let required = match command.workflow {
             Some(CommandWorkflow::Mcp) => MCP_CONFIG_API_VERSION,
             Some(CommandWorkflow::Files | CommandWorkflow::Images) => DOCUMENT_TOOLS_API_VERSION,
@@ -154,7 +157,7 @@ fn program(package: &Package) -> Result<Program<'_>, String> {
         };
         package.api_version < required
     }) {
-        return Err("插件工作流与接口版本不匹配".into());
+        return Err("当前平台或接口版本不支持此插件工作流".into());
     }
     match (
         package.api_version,
@@ -284,13 +287,12 @@ fn newer_than(version: &Version, current: &str) -> bool {
     Version::parse(current).is_ok_and(|installed| version.cmp_precedence(&installed).is_gt())
 }
 
-fn install(
+fn commit_install(
     store: &Store,
     plugins: &Plugins,
     package: Package,
     market_version: Option<&Version>,
 ) -> Result<Vec<PluginView>, String> {
-    validate(&package)?;
     let _lock = plugins.0.lock().map_err(err)?;
     let mut registry: Registry = store.read(FILE)?;
     let existing = registry.entries.get(&package.id);
@@ -315,6 +317,33 @@ fn install(
     Ok(registry.view())
 }
 
+#[cfg(test)]
+fn install(
+    store: &Store,
+    plugins: &Plugins,
+    package: Package,
+    market_version: Option<&Version>,
+) -> Result<Vec<PluginView>, String> {
+    validate(&package)?;
+    commit_install(store, plugins, package, market_version)
+}
+
+async fn install_async(
+    store: &Store,
+    plugins: &Plugins,
+    package: Package,
+    market_version: Option<&Version>,
+) -> Result<Vec<PluginView>, String> {
+    // 插件校验会编译 Wasm 或加载 JS 模块，放入阻塞池避免卡住 Tokio 工作线程。
+    let package = tauri::async_runtime::spawn_blocking(move || {
+        validate(&package)?;
+        Ok::<_, String>(package)
+    })
+    .await
+    .map_err(err)??;
+    commit_install(store, plugins, package, market_version)
+}
+
 #[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub async fn plugin_install(
@@ -322,13 +351,24 @@ pub async fn plugin_install(
     store: State<'_, Store>,
     plugins: State<'_, Plugins>,
 ) -> Result<Vec<PluginView>, String> {
-    let mut bytes = Vec::new();
-    File::open(path)
-        .map_err(err)?
-        .take((MAX_PACKAGE + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(err)?;
-    install(&store, &plugins, read_package(&bytes)?, None)
+    let package = tauri::async_runtime::spawn_blocking(move || {
+        let meta = std::fs::metadata(&path).map_err(err)?;
+        if !meta.is_file() {
+            return Err("请选择普通的插件 JSON 文件".into());
+        }
+        let mut bytes = Vec::new();
+        File::open(path)
+            .map_err(err)?
+            .take((MAX_PACKAGE + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(err)?;
+        let package = read_package(&bytes)?;
+        validate(&package)?;
+        Ok::<_, String>(package)
+    })
+    .await
+    .map_err(err)??;
+    commit_install(&store, &plugins, package, None)
 }
 
 #[cfg(target_os = "android")]
@@ -339,7 +379,8 @@ pub async fn plugin_install_content(
     plugins: State<'_, Plugins>,
 ) -> Result<Vec<PluginView>, String> {
     // 前端从 SAF 读出内容，原生层复用插件包校验和安装流程。
-    install(&store, &plugins, read_package(text.as_bytes())?, None)
+    let package = read_package(text.as_bytes())?;
+    install_async(&store, &plugins, package, None).await
 }
 
 #[tauri::command]
@@ -422,7 +463,7 @@ mod tests {
 
     #[test]
     fn standalone_plugin_transforms_text_without_rewriting_line_endings() {
-        let manifest = include_str!("../../examples/plugins/trim-lines.yeyu-plugin.json");
+        let manifest = include_str!("../../examples/plugins/trim-lines.inkletter-plugin.json");
         let mut package: Package = serde_json::from_str(manifest).unwrap();
         let output = execute(&package, "trim_lines", "首行  \r\n二行\t\r末尾  ".into()).unwrap();
         assert_eq!(output, "首行\r\n二行\r末尾");
@@ -436,7 +477,7 @@ mod tests {
             .stack_size(1024 * 1024)
             .spawn(|| {
                 let package = read_package(include_bytes!(
-                    "../../examples/plugins/trim-lines.yeyu-plugin.json"
+                    "../../examples/plugins/trim-lines.inkletter-plugin.json"
                 ))?;
                 let text = "段落保留原有换行  \r\n".repeat(128);
                 execute(&package, "trim_lines", text)
@@ -451,7 +492,7 @@ mod tests {
     #[test]
     fn spreadsheet_cells_round_trip_through_the_bundled_javascript_module() {
         let package = read_package(include_bytes!(
-            "../../examples/plugins/spreadsheet-tools.yeyu-plugin.json"
+            "../../examples/plugins/spreadsheet-tools.inkletter-plugin.json"
         ))
         .unwrap();
         let csv = "名称,备注,数字\r\n页屿,\"空格 | 与, \"\"引号\"\"\r\n和换行\",\r\n";
@@ -474,7 +515,7 @@ mod tests {
     #[test]
     fn task_list_preserves_markdown_structure_and_line_endings() {
         let package = read_package(include_bytes!(
-            "../../examples/plugins/task-list.yeyu-plugin.json"
+            "../../examples/plugins/task-list.inkletter-plugin.json"
         ))
         .unwrap();
         let input = "写样稿\r\n- 看差异\r  2. [X] 通过\n# 标题\n```md\n- [ ] 假任务\n```\n";
@@ -495,7 +536,7 @@ mod tests {
     #[test]
     fn headings_leave_yaml_code_and_level_boundaries_alone() {
         let package = read_package(include_bytes!(
-            "../../examples/plugins/heading-levels.yeyu-plugin.json"
+            "../../examples/plugins/heading-levels.inkletter-plugin.json"
         ))
         .unwrap();
         let untouched =

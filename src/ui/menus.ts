@@ -63,7 +63,7 @@ type MenuItems = MenuCommand[] | (() => MenuCommand[])
 type MenuEntry = MenuCommand | { kind: 'submenu'; label: string; items: MenuItems }
 
 export interface MenuBarContext {
-  dispatch: (action: ShellAction) => void
+  dispatch: (action: ShellAction) => void | Promise<string | void>
   shortcuts: ShortcutRegistry
   getState: () => ShellState
   loadRecentFiles: () => Promise<readonly string[]>
@@ -249,6 +249,7 @@ export class MenuBar {
         { kind: 'item', label: '打开文件…', shortcutId: 'file.open', onSelect: () => this.ctx.dispatch({ type: 'open' }) },
         { kind: 'submenu', label: '最近打开', items: () => this.buildRecentItems() },
         { kind: 'item', label: '打开文件夹…', shortcutId: 'file.openFolder', onSelect: () => this.ctx.dispatch({ type: 'open-folder' }) },
+        { kind: 'item', label: '关闭文件夹', disabled: !state.workspace, onSelect: () => this.ctx.dispatch({ type: 'close-folder' }) },
         { kind: 'item', label: '快速打开…', shortcutId: 'nav.quickOpen', onSelect: () => this.ctx.onOpenQuickOpen() },
         { kind: 'item', label: '重新打开最近关闭', onSelect: () => this.ctx.dispatch({ type: 'reopen' }) },
         { kind: 'item', label: '设为 Markdown 默认打开方式…', onSelect: () => this.ctx.dispatch({ type: 'markdown-default' }) },
@@ -332,15 +333,25 @@ export class MenuBar {
         {
           kind: 'submenu',
           label: '图片资源策略',
-          items: IMAGE_MODES.map(item => ({
-            kind: 'item' as const,
-            label: item.label,
-            checked: imageMode === item.mode,
-            onSelect: () => {
-              this.ctx.setImageMode(item.mode)
-              this.ctx.dispatch({ type: 'images', mode: item.mode })
+          items: [
+            ...IMAGE_MODES.map(item => ({
+              kind: 'item' as const,
+              label: item.label,
+              checked: imageMode === item.mode,
+              onSelect: () => {
+                void Promise.resolve(this.ctx.dispatch({ type: 'images', mode: item.mode })).then(error => {
+                  if (!error) this.ctx.setImageMode(item.mode)
+                })
+              },
+            })),
+            { kind: 'separator' as const },
+            {
+              kind: 'item' as const,
+              label: '加载远程图片',
+              checked: !!state.remoteImages,
+              onSelect: () => this.ctx.dispatch({ type: 'remote-images', enabled: !state.remoteImages }),
             },
-          })),
+          ],
         },
       ]
     }
@@ -544,10 +555,12 @@ export class MenuBar {
         })
       }
     }
+    const removable = themes.find(theme => theme.id === active && !theme.swatch)
     items.push(
       { kind: 'separator' },
       { kind: 'item', label: '导入本机 Typora 主题', icon: icons.plus, onSelect: () => this.ctx.dispatch({ type: 'theme-import-typora' }) },
       { kind: 'item', label: '导入主题 CSS…', icon: icons.plus, onSelect: () => this.ctx.dispatch({ type: 'theme-import' }) },
+      ...(removable ? [{ kind: 'item' as const, label: `删除当前主题（${removable.name}）`, icon: icons.trash, onSelect: () => this.ctx.dispatch({ type: 'theme-remove', id: removable.id }) }] : []),
     )
     return items
   }

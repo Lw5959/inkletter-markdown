@@ -265,7 +265,10 @@ export class Writing {
     if (this.view.pending) return
     this.previous = null
     this.pending = null
-    if (this.chat) Object.assign(this.chat, { messages: [], summary: '', covered: 0 })
+    if (this.chat) {
+      this.sessionWork.delete(this.chat.id)
+      Object.assign(this.chat, { messages: [], summary: '', covered: 0 })
+    }
     Object.assign(this.view, { messages: [], attachments: [], stream: '', reasoning: undefined, error: '', canRetry: false, canRegenerate: false, agent: undefined, suggestion: null })
     this.syncChats()
     this.update()
@@ -477,6 +480,10 @@ export class Writing {
       if (!cancelled) throw error
       this.view.error = '已取消压缩'
     } finally {
+      if (this.frame) {
+        cancelAnimationFrame(this.frame)
+        this.frame = 0
+      }
       this.controller = null
       this.runningId = null
       this.view.pending = this.view.compacting = false
@@ -592,6 +599,10 @@ export class Writing {
       this.view.error = controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')
         ? '已取消生成' : reason(error)
     } finally {
+      if (this.frame) {
+        cancelAnimationFrame(this.frame)
+        this.frame = 0
+      }
       this.controller = null
       this.runningId = null
       this.view.compacting = false

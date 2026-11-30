@@ -13,12 +13,12 @@ Android 使用 Streamable HTTP 客户端。填写无需额外凭据的直达地�
 打开要访问的文件夹，在 MCP 侧栏授权并复制生成的配置。Codex 的 TOML 格式可用以下模板，使用界面给出的真实路径替换占位值。
 
 ```toml
-[mcp_servers.yeyu]
-command = "/path/to/yeyu"
-args = ["--mcp", "--workspace", "/path/to/notes", "--state-dir", "/path/to/yeyu-app-data"]
+[mcp_servers.inkletter]
+command = "/path/to/inkletter"
+args = ["--mcp", "--workspace", "/path/to/notes", "--state-dir", "/path/to/inkletter-app-data"]
 ```
 
-支持 JSON MCP 配置的客户端可以粘贴面板里的 `mcpServers.yeyu` 项。Windows 可以使用 `.exe` 完整路径。
+支持 JSON MCP 配置的客户端可以粘贴面板里的 `mcpServers.inkletter` 项。Windows 可以使用 `.exe` 完整路径。
 
 | 工具 | 参数 | 结果 |
 |---|---|---|

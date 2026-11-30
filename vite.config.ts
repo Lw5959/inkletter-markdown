@@ -9,7 +9,7 @@ const deferredDiagramBudgets = [
 
 function checkChunkSizes(): Plugin {
   return {
-    name: 'yeyu-build-chunk-budget',
+    name: 'inkletter-build-chunk-budget',
     apply: 'build',
     generateBundle(_options, bundle) {
       const startup = new Set<string>()
@@ -39,7 +39,7 @@ function checkChunkSizes(): Plugin {
 export default defineConfig({
   clearScreen: false,
   plugins: [checkChunkSizes()],
-  define: { __YEYU_QA__: JSON.stringify(process.env.YEYU_QA === '1') },
+  define: { __INKLETTER_QA__: JSON.stringify(process.env.INKLETTER_QA === '1') },
   build: {
     target: ['safari16', 'chrome105'], assetsInlineLimit: 0,
     chunkSizeWarningLimit: Math.max(...deferredDiagramBudgets.map(item => item.bytes)) / 1000,

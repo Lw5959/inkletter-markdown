@@ -48,7 +48,11 @@ export function createPluginMarket(port: PluginMarketPort, options: {
   function render() {
     for (const control of [refresh, settings, address, useOfficial, saveSource]) control.disabled = busy || loading
     options.onChannel(channel, busy)
-    panel.dataset.marketHost = catalog?.source ? new URL(catalog.source).host : ''
+    let marketHost = ''
+    if (catalog?.source) {
+      try { marketHost = new URL(catalog.source).host } catch { marketHost = '' }
+    }
+    panel.dataset.marketHost = marketHost
     list.setAttribute('aria-busy', String(loading || busy))
     count.hidden = !catalog
     list.replaceChildren()

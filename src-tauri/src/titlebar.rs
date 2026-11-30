@@ -60,7 +60,9 @@ pub fn sync_webview_on_resize(window: &WebviewWindow) {
     let label = window.label().to_owned();
     let setup_label = label.clone();
     let _ = window.with_webview(move |native| {
-        let view = unsafe { &*native.inner().cast::<NSView>() };
+        let Some(view) = (unsafe { native.inner().cast::<NSView>().as_ref() }) else {
+            return;
+        };
         let Some(parent) = (unsafe { view.superview() }) else {
             return;
         };
@@ -122,8 +124,10 @@ pub fn sync_webview_on_resize(window: &WebviewWindow) {
         ) {
             let label = label.clone();
             let _ = webview.with_webview(move |native| {
-                if !is_zooming(&label) {
-                    fit_webview(unsafe { &*native.inner().cast::<NSView>() });
+                if !is_zooming(&label)
+                    && let Some(view) = unsafe { native.inner().cast::<NSView>().as_ref() }
+                {
+                    fit_webview(view);
                 }
             });
         }
@@ -141,11 +145,11 @@ async fn prepare_expansion(window: &WebviewWindow, frame: NSRect) -> Result<(), 
     let (ready, painted) = oneshot::channel();
     window.with_webview(move |native| {
         let Some(mtm) = MainThreadMarker::new() else { return; };
-        let view = unsafe { &*native.inner().cast::<WKWebView>() };
+        let Some(view) = (unsafe { native.inner().cast::<WKWebView>().as_ref() }) else { return; };
         if !view.respondsToSelector(sel!(callAsyncJavaScript:arguments:inFrame:inContentWorld:completionHandler:)) {
             return;
         }
-        let window = unsafe { &*native.ns_window().cast::<NSWindow>() };
+        let Some(window) = (unsafe { native.ns_window().cast::<NSWindow>().as_ref() }) else { return; };
         let Some(parent) = (unsafe { view.superview() }) else { return; };
         let bounds = parent.bounds();
         let extent = window.contentRectForFrameRect(frame).size;
@@ -174,11 +178,39 @@ pub async fn titlebar_zoom(window: WebviewWindow, animate: bool) -> Result<(), S
     let label = window.label().to_owned();
     let lookup = label.clone();
     let (plan, ready) = oneshot::channel();
+    struct ZoomReset {
+        window: WebviewWindow,
+        label: String,
+        mask: Resize,
+        active: bool,
+    }
+
+    impl Drop for ZoomReset {
+        fn drop(&mut self) {
+            if !self.active {
+                return;
+            }
+            let label = self.label.clone();
+            let mask = self.mask;
+            let _ = self.window.with_webview(move |native| {
+                if let Some(view) = unsafe { native.inner().cast::<NSView>().as_ref() } {
+                    view.setAutoresizingMask(mask);
+                    fit_webview(view);
+                }
+                RESIZE_OBSERVERS.with(|observers| {
+                    if let Some(observer) = observers.borrow_mut().get_mut(&label) {
+                        observer.zooming = false;
+                    }
+                });
+            });
+        }
+    }
+
     window
         .with_webview(move |native| {
             let target = (|| {
                 let window = unsafe { native.ns_window().cast::<NSWindow>().as_ref() }?;
-                let view = unsafe { &*native.inner().cast::<NSView>() };
+                let view = unsafe { native.inner().cast::<NSView>().as_ref() }?;
                 let style = window.styleMask();
                 if style.contains(NSWindowStyleMask::FullScreen)
                     || !style.contains(NSWindowStyleMask::Resizable)
@@ -223,6 +255,12 @@ pub async fn titlebar_zoom(window: WebviewWindow, animate: bool) -> Result<(), S
     let Some((start, finish, mask)) = ready.await.map_err(err)? else {
         return Ok(());
     };
+    let mut guard = ZoomReset {
+        window: window.clone(),
+        label: label.clone(),
+        mask,
+        active: true,
+    };
     let growing = finish.size.width >= start.size.width && finish.size.height >= start.size.height;
     let steps = if animate { 8 } else { 1 };
     for step in 1..=steps {
@@ -251,7 +289,10 @@ pub async fn titlebar_zoom(window: WebviewWindow, animate: bool) -> Result<(), S
         let (applied, wait) = oneshot::channel();
         window
             .with_webview(move |native| {
-                let view = unsafe { &*native.inner().cast::<NSView>() };
+                let Some(view) = (unsafe { native.inner().cast::<NSView>().as_ref() }) else {
+                    let _ = applied.send(());
+                    return;
+                };
                 if let Some(window) = unsafe { native.ns_window().cast::<NSWindow>().as_ref() } {
                     // 每次只改变一个真实窗口尺寸，把控制权交回 AppKit，WebKit 才能在下一帧重排正文。
                     if !same_frame(window.frame(), frame) || done {
@@ -271,6 +312,9 @@ pub async fn titlebar_zoom(window: WebviewWindow, animate: bool) -> Result<(), S
             })
             .map_err(err)?;
         wait.await.map_err(err)?;
+        if done {
+            guard.active = false;
+        }
         if !done && !growing {
             // 接住上一帧的窗口更新后再等一个显示周期，放大时也不会因首帧较重而跳过后续步骤。
             tokio::time::sleep(Duration::from_millis(17)).await;
@@ -294,7 +338,7 @@ pub struct TitlebarView {
 }
 
 fn apply(root: &NSView, mtm: MainThreadMarker, material: Material) -> TitlebarView {
-    let marker = ns_string!("io.yeyu.titlebar");
+    let marker = ns_string!("io.inkletter.titlebar");
     for view in &root.subviews() {
         if view.identifier().as_deref() == Some(marker) {
             view.removeFromSuperview();
@@ -397,7 +441,7 @@ pub async fn qa_titlebar(
                 }
                 let mut effects = Vec::new();
                 for view in &root.subviews() {
-                    if view.identifier().as_deref() == Some(ns_string!("io.yeyu.titlebar")) {
+                    if view.identifier().as_deref() == Some(ns_string!("io.inkletter.titlebar")) {
                         effects.push(view.class().name().to_string_lossy().into_owned());
                     }
                 }

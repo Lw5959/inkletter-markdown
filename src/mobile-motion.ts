@@ -22,14 +22,14 @@ export function createMobileMotion(reducedMotion: MediaQueryList) {
   let entrance: Animation | undefined
   let gesture: Gesture | undefined
   let completing = false
-  const enabled = () => !reducedMotion.matches && document.documentElement.dataset.yeyuMotion !== 'off'
+  const enabled = () => !reducedMotion.matches && document.documentElement.dataset.inkletterMotion !== 'off'
 
   function clearBack(commit = false) {
     const current = gesture
     if (!current) return
     gesture = undefined
     current.animation.cancel()
-    current.layer.element.removeAttribute('data-yeyu-back-preview')
+    current.layer.element.removeAttribute('data-inkletter-back-preview')
     current.layer.restore()
     if (commit && current.commit) {
       completing = true
@@ -53,7 +53,7 @@ export function createMobileMotion(reducedMotion: MediaQueryList) {
     const layer = reveal()
     if (!layer) return
     entrance?.cancel()
-    layer.element.dataset.yeyuBackPreview = edge
+    layer.element.dataset.inkletterBackPreview = edge
     const animation = layer.element.animate([resting, backFrame(1, edge)], { duration: seekDuration, fill: 'both' })
     animation.pause()
     animation.currentTime = 0

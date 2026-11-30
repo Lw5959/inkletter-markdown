@@ -134,7 +134,8 @@ export async function insertImages(document: string, files: File[]) {
 }
 
 export function resolveImage(document: string | null, url: string, remote: boolean) {
-  if (/^data:image\//i.test(url) || (remote && /^https?:\/\//i.test(url))) return Promise.resolve(url)
+  if (/^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon);base64,[a-z0-9+/=]+$/i.test(url.trim())
+    || (remote && /^https?:\/\//i.test(url))) return Promise.resolve(url)
   const image = localImage(url)
   if (!document || !image) return Promise.resolve('')
   return invoke<string>('image_data', { document, image }).catch(() => '')

@@ -71,8 +71,10 @@ pub enum UpdateProgress {
 #[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub fn update_package() -> bool {
-    // DEB 由系统包管理器安装，AppImage 使用原生签名更新流程。
-    cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_none()
+    // DEB 由系统包管理器安装，AppImage 使用原生签名更新流程；避免把 RPM 发行版误判为 DEB。
+    cfg!(target_os = "linux")
+        && std::env::var_os("APPIMAGE").is_none()
+        && std::path::Path::new("/var/lib/dpkg/status").is_file()
 }
 
 #[cfg(not(target_os = "android"))]

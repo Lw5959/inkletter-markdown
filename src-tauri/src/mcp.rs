@@ -86,7 +86,7 @@ fn command_for(root: &Path, store: &Store) -> Result<String, String> {
         .unwrap_or(executable);
     // 以 MCP 客户端可直接粘贴的 JSON 配置携带独立参数，路径含空格时也无需转义 shell。
     serde_json::to_string_pretty(&json!({
-        "mcpServers": {"yeyu": {
+        "mcpServers": {"inkletter": {
             "command": executable,
             "args": ["--mcp", "--workspace", &root.to_string_lossy(), "--state-dir", &store.0.to_string_lossy()],
         }},
@@ -160,13 +160,14 @@ pub async fn mcp_proposals(
             if entry.path().extension().is_none_or(|ext| ext != "json") {
                 continue;
             }
-            if let Ok(proposal) = store.read::<Option<Proposal>>(&format!(
-                "mcp/proposals/{}",
-                entry.file_name().to_string_lossy()
-            )) {
-                if let Some(proposal) = proposal.filter(|item| item.workspace == root) {
-                    proposals.push(proposal);
-                }
+            if let Ok(Some(proposal)) = store
+                .read::<Option<Proposal>>(&format!(
+                    "mcp/proposals/{}",
+                    entry.file_name().to_string_lossy()
+                ))
+                .map(|item| item.filter(|entry| entry.workspace == root))
+            {
+                proposals.push(proposal);
             }
         }
         proposals.sort_by_key(|proposal| proposal.created);
@@ -267,7 +268,7 @@ impl WorkspaceServer {
     }
 
     #[tool(
-        description = "Read the active selection in Yeyu while its authorized workspace is open"
+        description = "Read the active selection in Inkletter while its authorized workspace is open"
     )]
     fn current_selection(&self) -> Result<Json<Value>, ErrorData> {
         self.require_access()?;
@@ -280,7 +281,7 @@ impl WorkspaceServer {
     }
 
     #[tool(
-        description = "Submit a Markdown edit for review in Yeyu. The document remains intact until the user applies the proposal."
+        description = "Submit a Markdown edit for review in Inkletter. The document remains intact until the user applies the proposal."
     )]
     fn suggest_edit(
         &self,
@@ -296,6 +297,21 @@ impl WorkspaceServer {
             || !offset_boundary(&file.text, args.to)
         {
             return Err(mcp_error("建议范围不是有效的 UTF-16 文本边界"));
+        }
+        if args.replacement.len() > 4 * 1024 * 1024 {
+            return Err(mcp_error("建议替换文本超过 4 MiB 上限"));
+        }
+        if args.summary.chars().count() > 500 {
+            return Err(mcp_error("建议说明超过 500 字符上限"));
+        }
+        let folder = self.store.0.join("mcp/proposals");
+        if folder.is_dir()
+            && fs::read_dir(&folder)
+                .map(|entries| entries.take(100).count())
+                .unwrap_or(0)
+                >= 100
+        {
+            return Err(mcp_error("待审阅建议数量已达上限，请先在墨笺中处理已有建议"));
         }
         let id = uuid::Uuid::new_v4().to_string();
         let proposal = Proposal {
@@ -320,7 +336,7 @@ impl WorkspaceServer {
 impl ServerHandler for WorkspaceServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("yeyu", env!("CARGO_PKG_VERSION")))
+            .with_server_info(Implementation::new("inkletter", env!("CARGO_PKG_VERSION")))
             .with_instructions(
                 "Workspace-scoped Markdown reading, search, and user-reviewed edit suggestions.",
             )

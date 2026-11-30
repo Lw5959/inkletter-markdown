@@ -46,7 +46,7 @@
   --yy-radius-lg: 12px;
 }
 
-:root[data-yeyu-appearance="dark"] {
+:root[data-inkletter-appearance="dark"] {
   color-scheme: dark;
   --yy-canvas: #212121;
   --yy-chrome-bg: #262626;
@@ -74,7 +74,7 @@
   --yy-dialog-backdrop: rgb(0 0 0 / .44);
 }
 
-:root[data-yeyu-theme] {
+:root[data-inkletter-theme] {
   --yy-canvas: var(--yy-theme-surface);
   --yy-chrome-bg: var(--yy-theme-surface);
   --yy-chrome-elevated: color-mix(in srgb, var(--yy-chrome-bg) 78%, #fff);
@@ -98,7 +98,7 @@
   --yy-success-bg: color-mix(in srgb, var(--yy-chrome-bg), var(--yy-success) 12%);
 }
 
-:root[data-yeyu-appearance="dark"][data-yeyu-theme] {
+:root[data-inkletter-appearance="dark"][data-inkletter-theme] {
   --yy-chrome-elevated: color-mix(in srgb, var(--yy-chrome-bg), var(--yy-ink) 8%);
 }
 
@@ -224,9 +224,9 @@ body:has(#app > .yy-shell:not(.yy-mobile)) {
 
 /* Top Bar ----------------------------------------------------------------- */
 
-html[data-yeyu-titlebar],
-html[data-yeyu-titlebar] body,
-html[data-yeyu-titlebar] .yy-shell[data-mac-titlebar="true"] {
+html[data-inkletter-titlebar],
+html[data-inkletter-titlebar] body,
+html[data-inkletter-titlebar] .yy-shell[data-mac-titlebar="true"] {
   background: transparent;
 }
 
@@ -256,7 +256,7 @@ html[data-yeyu-titlebar] .yy-shell[data-mac-titlebar="true"] {
   transform-origin: left top;
 }
 
-html[data-yeyu-titlebar] .yy-shell[data-mac-titlebar="true"] .yy-topbar {
+html[data-inkletter-titlebar] .yy-shell[data-mac-titlebar="true"] .yy-topbar {
   background: var(--yy-titlebar-glass);
 }
 
@@ -1315,10 +1315,13 @@ html[data-yeyu-titlebar] .yy-shell[data-mac-titlebar="true"] .yy-topbar {
   position: relative;
 }
 
-/* Typora 的 html/body 可使用外边距，正文区域在页屿窗口中仍按可用空间铺开。 */
+/* Typora 的 html/body 可使用外边距，正文区域在页屿窗口中仍按可用空间铺开，并隔离堆叠上下文防遮盖外壳。 */
 .yy-shell .yy-stage > .yy-paper.document-theme {
   min-width: 0;
   margin: 0;
+  position: relative !important;
+  isolation: isolate;
+  z-index: 0 !important;
 }
 
 .yy-paper[data-document-width="wide"] { --yy-document-width: 1080px; }

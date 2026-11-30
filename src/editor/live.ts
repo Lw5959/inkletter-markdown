@@ -170,8 +170,12 @@ class TaskCheckbox extends WidgetType {
     input.disabled = this.readonly
     input.setAttribute('aria-label', '任务完成状态')
     input.addEventListener('change', () => {
-      if (!view.state.readOnly) view.dispatch({
-        changes: { from: this.position + 1, to: this.position + 2, insert: input.checked ? 'x' : ' ' },
+      if (view.state.readOnly) return
+      // 动态定位复选框位置，避免组合输入期间复用旧装饰导致写入偏移错位。
+      const pos = input.isConnected ? view.posAtDOM(input) : this.position
+      if (!/^\[[ xX]\]$/.test(view.state.doc.sliceString(pos, pos + 3))) return
+      view.dispatch({
+        changes: { from: pos + 1, to: pos + 2, insert: input.checked ? 'x' : ' ' },
         userEvent: 'input',
       })
     })
@@ -179,8 +183,9 @@ class TaskCheckbox extends WidgetType {
   }
 }
 
+const tocTimers = new WeakMap<HTMLElement, number>()
+
 class Toc extends WidgetType {
-  private timer = 0
   constructor(readonly outline: () => OutlineEntry[], readonly jump: (from: number) => void, readonly version: object) { super() }
   eq(other: Toc) { return other.version === this.version }
   toDOM(view: EditorView) {
@@ -189,12 +194,25 @@ class Toc extends WidgetType {
     element.contentEditable = 'false'
     const content = element.appendChild(element.ownerDocument.createElement('ul'))
     content.className = 'md-toc-content'
-    // 目录可见时再取全量大纲。编辑和滚动时的装饰计算仍限于视窗。
-    const window = view.dom.ownerDocument.defaultView!
-    this.timer = window.setTimeout(() => {
+    this.schedule(element, content, view)
+    return element
+  }
+  updateDOM(dom: HTMLElement, view: EditorView) {
+    const content = dom.querySelector<HTMLUListElement>('.md-toc-content')
+    if (!content) return false
+    this.schedule(dom, content, view)
+    return true
+  }
+  private schedule(element: HTMLElement, content: HTMLUListElement, view: EditorView) {
+    // 目录可见时再延迟刷新大纲，避免连续按键时每帧销毁重建 DOM 并在主线程全量解析。
+    const win = view.dom.ownerDocument.defaultView!
+    const prev = tocTimers.get(element)
+    if (prev) win.clearTimeout(prev)
+    tocTimers.set(element, win.setTimeout(() => {
+      tocTimers.delete(element)
       if (!element.isConnected) return
-      for (const entry of this.outline()) {
-        const item = content.appendChild(element.ownerDocument.createElement('li'))
+      const items = this.outline().map(entry => {
+        const item = element.ownerDocument.createElement('li')
         item.className = `toc-h${entry.level} md-toc-item md-toc-h${entry.level}`
         const link = item.appendChild(element.ownerDocument.createElement('a'))
         link.href = '#' + (entry.id ?? '')
@@ -204,12 +222,19 @@ class Toc extends WidgetType {
           event.preventDefault()
           this.jump(entry.from)
         })
-      }
+        return item
+      })
+      content.replaceChildren(...items)
       view.requestMeasure()
-    }, 160)
-    return element
+    }, 160))
   }
-  destroy(dom: HTMLElement) { dom.ownerDocument.defaultView?.clearTimeout(this.timer) }
+  destroy(dom: HTMLElement) {
+    const timer = tocTimers.get(dom)
+    if (timer) {
+      dom.ownerDocument.defaultView?.clearTimeout(timer)
+      tocTimers.delete(dom)
+    }
+  }
 }
 
 function overlapsSelection(state: EditorState, from: number, to: number) {
@@ -290,7 +315,8 @@ function visibleBlocks(view: EditorView, options: EditorOptions, cellInline: Ext
   // 区块复用导出的语义标签，让主题的边框和留白按整个区块排版。
   if (yamlEnd > start.from) {
     const to = doc.lineAt(yamlEnd - 1).to
-    insert(0, to, new Preview(doc.sliceString(0, to), options, 'metadata'))
+    const editOffset = state.readOnly ? undefined : Math.min(doc.line(1).to + 1, to)
+    insert(0, to, new Preview(doc.sliceString(0, to), options, 'metadata', editOffset), editOffset !== undefined)
   }
   tree.iterate({
     from: start.from, to: end.to,
@@ -326,8 +352,9 @@ function visibleBlocks(view: EditorView, options: EditorOptions, cellInline: Ext
         if (!state.readOnly && node.name === 'Blockquote') editOffset = /^[ \t]*>[ \t]?/.exec(first.text)?.[0].length
         if (!state.readOnly && (node.name === 'FencedCode' || node.name === 'CodeBlock')) {
           const text = node.node.getChild('CodeText')
+          const body = first.number < doc.lines && first.to < last.to ? doc.line(first.number + 1).from : first.to
           const language = fenceLanguage(node.node, doc)
-          if (text && !['mermaid', 'flowchart', 'sequence', 'latex', 'math'].includes(language)) editOffset = text.from - first.from
+          if (!['mermaid', 'flowchart', 'sequence'].includes(language)) editOffset = (text?.from ?? body) - first.from
         }
         insert(first.from, last.to, new Preview(source, options, 'block', editOffset), editOffset !== undefined)
       }
@@ -349,7 +376,8 @@ function visibleBlocks(view: EditorView, options: EditorOptions, cellInline: Ext
     if (match?.index !== 0) continue
     const last = doc.lineAt(first.to + match[0].length)
     if (ranges.some(range => range.from < last.to && range.to > first.from)) continue
-    insert(first.from, last.to, new Preview(doc.sliceString(first.from, last.to), options, 'block'))
+    const editOffset = state.readOnly ? undefined : (first.number < doc.lines ? doc.line(first.number + 1).from - first.from : 0)
+    insert(first.from, last.to, new Preview(doc.sliceString(first.from, last.to), options, 'block', editOffset), editOffset !== undefined)
     line = last.number
   }
   // 视窗移动时保留已投影的区块。CodeMirror 会回收离屏 DOM，同时保留量过的高度，
@@ -522,7 +550,7 @@ function inlineDecoration(options: EditorOptions, outline?: () => OutlineEntry[]
             if (marks[name]) mark(Math.max(from, visible.from), Math.min(to, visible.to), marks[name], markTags[name])
             if (footnote) mark(from, to, 'footnote')
             // 目录插件使用引用定义标注旧目录的边界，标记只在源码中显示。
-            if (name === 'LinkReference' && /^\[yeyu-toc-(begin|end)\]: #yeyu-toc-\1$/.test(first.text)) {
+            if (name === 'LinkReference' && /^\[inkletter-toc-(begin|end)\]: #inkletter-toc-\1$/.test(first.text)) {
               replace(from, to)
               addLine(first.from, 'markup-only')
               return false
@@ -602,14 +630,15 @@ function inlineDecoration(options: EditorOptions, outline?: () => OutlineEntry[]
           }
           if (line.length > 8192) continue
           const editing = !view.state.readOnly && active(line.from, line.to)
-          if (outline && jump && /^\s*\[toc\]\s*$/i.test(line.text)) {
+          if (!editing && outline && jump && /^\s*\[toc\]\s*$/i.test(line.text)) {
             addLine(line.from, 'toc-line')
             replace(line.from, line.to, new Toc(outline, jump, doc))
           }
           if (/^\s*\[\^[^\]]+\]:/.test(line.text)) addLine(line.from, 'footnote')
           if (!editing && !line.text.trim()) addLine(line.from, 'empty')
           if (!/^\s*\$\$\s*$/.test(line.text)) {
-            for (const match of line.text.matchAll(/(?:\$[^$\n]+\$|<u>.*?<\/u>|\\\(.+?\\\))/gi)) {
+            // 要求行内 $ 公式内侧不紧邻空白，与 markdown-it-texmath 保持一致，避免误伤普通货币文案。
+            for (const match of line.text.matchAll(/(?:\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$|<u>.*?<\/u>|\\\(.+?\\\))/gi)) {
               let escapes = 0
               while (line.text[match.index - 1 - escapes] === '\\') escapes++
               if (escapes % 2) continue

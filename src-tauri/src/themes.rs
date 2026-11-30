@@ -71,6 +71,8 @@ fn relative(path: &Path) -> Result<&Path, String> {
     Ok(path)
 }
 
+const MAX_ASSET_BYTES: u64 = 32 * 1024 * 1024;
+
 pub fn data_uri(path: &Path, allow_fonts: bool) -> Result<String, String> {
     let mime = mime_guess::from_path(path)
         .first_raw()
@@ -85,6 +87,13 @@ pub fn data_uri(path: &Path, allow_fonts: bool) -> Result<String, String> {
         });
     if !mime.starts_with("image/") && !(allow_fonts && is_font) {
         return Err("仅支持图片或字体资源".into());
+    }
+    let meta = fs::metadata(path).map_err(err)?;
+    if !meta.is_file() {
+        return Err("资源路径不是普通文件".into());
+    }
+    if meta.len() > MAX_ASSET_BYTES {
+        return Err("资源文件超过 32 MiB 上限".into());
     }
     let bytes = fs::read(path).map_err(err)?;
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
@@ -142,10 +151,15 @@ pub async fn theme_read(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(err(error)),
     };
-    let is_css = path
+    // 基于规范化后的真实路径判断是否为 CSS，防止目录内 .css 符号链接读取非 CSS 文本。
+    let is_css = resolved
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("css"));
     let data = if is_css {
+        let meta = fs::metadata(&resolved).map_err(err)?;
+        if !meta.is_file() || meta.len() > 8 * 1024 * 1024 {
+            return Err("主题样式文件无效或超过 8 MiB".into());
+        }
         fs::read_to_string(&resolved).map_err(err)?
     } else {
         data_uri(&resolved, true)?
@@ -179,6 +193,16 @@ pub async fn theme_abort(
         if dir.exists() {
             fs::remove_dir_all(dir).map_err(err)?;
         }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn theme_remove(id: String, store: State<'_, Store>) -> Result<(), String> {
+    let uuid = uuid::Uuid::parse_str(&id).map_err(|_| "主题标识无效")?;
+    let dir = store.0.join("themes").join(uuid.to_string());
+    if dir.exists() {
+        fs::remove_dir_all(dir).map_err(err)?;
     }
     Ok(())
 }

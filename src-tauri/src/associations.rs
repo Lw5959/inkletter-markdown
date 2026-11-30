@@ -22,7 +22,7 @@ pub async fn markdown_default(app: AppHandle) -> Result<DefaultMarkdown, String>
         // Windows 的默认应用由系统设置确认，安装程序只登记墨笺为候选项。
         app.opener()
             .open_url(
-                "ms-settings:defaultapps?registeredAppUser=Yeyu",
+                "ms-settings:defaultapps?registeredAppUser=Inkletter",
                 None::<&str>,
             )
             .map_err(err)?;
@@ -33,7 +33,7 @@ pub async fn markdown_default(app: AppHandle) -> Result<DefaultMarkdown, String>
         use gio::prelude::AppInfoExt;
 
         let _ = app;
-        const DESKTOP_ID: &str = "Yeyu.desktop";
+        const DESKTOP_ID: &str = "Inkletter.desktop";
         const MARKDOWN_MIME: &str = "text/markdown";
         let entry = gio::DesktopAppInfo::new(DESKTOP_ID).ok_or("请先安装墨笺的桌面入口")?;
         entry.set_as_default_for_type(MARKDOWN_MIME).map_err(err)?;
@@ -42,7 +42,7 @@ pub async fn markdown_default(app: AppHandle) -> Result<DefaultMarkdown, String>
             .and_then(|entry| entry.id())
             .is_some_and(|id| id == DESKTOP_ID)
         {
-            return Err("桌面环境未切换默认应用，请在文件属性中选择 Yeyu".into());
+            return Err("桌面环境未切换默认应用，请在文件属性中选择墨笺".into());
         }
         Ok(DefaultMarkdown::Applied)
     }
@@ -120,7 +120,7 @@ mod macos {
                     error.localizedDescription()
                 ))
             } else {
-                Err("系统未更改默认应用，请在 Finder 的打开方式中选择 Yeyu".into())
+                Err("系统未更改默认应用，请在 Finder 的打开方式中选择墨笺".into())
             };
             if let Some(reply) = reply.lock().ok().and_then(|mut slot| slot.take()) {
                 let _ = reply.send(result);

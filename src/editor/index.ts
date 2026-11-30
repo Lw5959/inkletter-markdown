@@ -28,7 +28,7 @@ const originalSelection = StateField.define<Selection | null>({
     return next
   },
 })
-const clipboardType = 'application/x-yeyu-markdown'
+const clipboardType = 'application/x-inkletter-markdown'
 
 export function createEditor(host: HTMLElement, options: EditorOptions): Editor {
   host.id = 'write'
@@ -276,16 +276,20 @@ export function createEditor(host: HTMLElement, options: EditorOptions): Editor 
     if (outlineCache?.doc === doc && outlineCache.raw === raw) return outlineCache.entries
     const normalized = doc.toString()
     const yaml = frontMatter(normalized)
+    const yamlLen = yaml?.[0].length ?? 0
+    const body = yamlLen ? normalized.slice(yamlLen) : normalized
     const entries: OutlineEntry[] = []
     const used = new Set<string>()
-    outlineParser.parse(normalized).iterate({
+    outlineParser.parse(body).iterate({
       enter(node) {
         const heading = /^(ATX|Setext)Heading([1-6])$/.exec(node.name)
-        if (!heading || node.from < (yaml?.[0].length ?? 0)) return
-        const title = headingText(doc.sliceString(node.from, node.to)
+        if (!heading) return
+        const from = node.from + yamlLen
+        const to = node.to + yamlLen
+        const title = headingText(doc.sliceString(from, to)
           .replace(/^#{1,6}[ \t]*|[ \t]+#+[ \t]*$/g, '')
           .replace(/\n[ \t]*[=-]+[ \t]*$/, '').trim())
-        entries.push({ level: Number(heading[2]), title, from: originalOffset(doc, raw, node.from), id: headingId(title, used) })
+        entries.push({ level: Number(heading[2]), title, from: originalOffset(doc, raw, from), id: headingId(title, used) })
       },
     })
     outlineCache = { doc, raw, entries }

@@ -33,7 +33,11 @@ function readableColor(color: Color, background: Color, minimum: number): Color 
   return neutral
 }
 
-export function createAppearance(paper: HTMLElement, updateNative?: (theme: Appearance | null) => void) {
+export function createAppearance(
+  paper: HTMLElement,
+  updateNative?: (theme: Appearance | null) => void,
+  onApply?: (appearance: Appearance) => void,
+) {
   const root = paper.ownerDocument.documentElement
   const system = paper.ownerDocument.defaultView!.matchMedia('(prefers-color-scheme: dark)')
   const canvas = paper.ownerDocument.createElement('canvas')
@@ -54,7 +58,7 @@ export function createAppearance(paper: HTMLElement, updateNative?: (theme: Appe
   }
 
   function clearPalette() {
-    root.removeAttribute('data-yeyu-theme')
+    root.removeAttribute('data-inkletter-theme')
     for (const name of paletteProperties) root.style.removeProperty('--yy-theme-' + name)
   }
 
@@ -99,16 +103,17 @@ export function createAppearance(paper: HTMLElement, updateNative?: (theme: Appe
       for (const name of paletteProperties) {
         root.style.setProperty('--yy-theme-' + name, `rgb(${colors[name].join(', ')})`)
       }
-      root.setAttribute('data-yeyu-theme', '')
+      root.setAttribute('data-inkletter-theme', '')
     } else clearPalette()
 
-    root.dataset.yeyuAppearance = appearance
+    root.dataset.inkletterAppearance = appearance
     paper.dataset.appearance = appearance
     const nextWindowTheme = nativeAuto ? null : appearance
     if (windowTheme !== nextWindowTheme) {
       windowTheme = nextWindowTheme
       updateNative?.(windowTheme)
     }
+    onApply?.(appearance)
   }
 
   system.addEventListener('change', apply)
@@ -118,7 +123,7 @@ export function createAppearance(paper: HTMLElement, updateNative?: (theme: Appe
     select(next: Theme | undefined) { theme = next; apply() },
     destroy() {
       system.removeEventListener('change', apply)
-      delete root.dataset.yeyuAppearance
+      delete root.dataset.inkletterAppearance
       clearPalette()
       if (windowTheme !== null) updateNative?.(null)
     },

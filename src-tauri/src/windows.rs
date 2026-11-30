@@ -12,9 +12,9 @@ use tauri::{
 };
 use uuid::Uuid;
 
-pub const OPEN_EVENT: &str = "yeyu:document-open";
+pub const OPEN_EVENT: &str = "inkletter:document-open";
 const PANEL_URL: &str = "about:blank";
-const PANEL_CLOSED_EVENT: &str = "yeyu:panel-closed";
+const PANEL_CLOSED_EVENT: &str = "inkletter:panel-closed";
 
 #[derive(Clone, Serialize)]
 pub struct OpenRequest {
@@ -79,8 +79,8 @@ fn recovery_labels(data: &Path) -> Vec<String> {
 fn panel_spec(fragment: &str) -> Option<(&str, bool, u16, u16)> {
     let mut parts = fragment.split('/');
     let modal = match parts.next()? {
-        "yeyu-modal" => true,
-        "yeyu-tool" => false,
+        "inkletter-modal" => true,
+        "inkletter-tool" => false,
         _ => return None,
     };
     let label = parts.next()?;
@@ -153,11 +153,18 @@ fn create_editor(
     }
     let owner = label.to_owned();
     let handle = app.clone();
-    let panels = !cfg!(feature = "qa") || std::env::var_os("YEYU_QA_NATIVE_PANELS").is_some();
+    let panels = !cfg!(feature = "qa") || std::env::var_os("INKLETTER_QA_NATIVE_PANELS").is_some();
     let built = WebviewWindowBuilder::from_config(app, &config).and_then(|builder| {
         builder
             .enable_clipboard_access()
-            .initialization_script(format!("window.__YEYU_DESKTOP_WINDOWS__ = {panels};"))
+            .on_navigation(|url| {
+                url.as_str() == "about:blank"
+                    || url.scheme() == "tauri"
+                    || url.host_str() == Some("tauri.localhost")
+                    || (cfg!(debug_assertions)
+                        && matches!(url.host_str(), Some("127.0.0.1" | "localhost")))
+            })
+            .initialization_script(format!("window.__INKLETTER_DESKTOP_WINDOWS__ = {panels};"))
             .on_new_window(move |mut url, features| {
                 use tauri::webview::NewWindowResponse;
                 let Some((label, modal, width, height)) = url.fragment().and_then(panel_spec)
@@ -501,6 +508,10 @@ pub fn request_quit(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.set_focus();
         let _ = window.close();
+    } else if label.is_some()
+        && let Ok(mut registry) = app.state::<Windows>().0.lock()
+    {
+        registry.closing_for_quit = None;
     }
 }
 

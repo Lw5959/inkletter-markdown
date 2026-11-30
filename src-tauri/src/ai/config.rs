@@ -28,7 +28,7 @@ pub(crate) fn android_credentials() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     use tauri::Manager;
     tauri::plugin::Builder::new("android-ai-credentials")
         .setup(|app, api| {
-            let plugin = api.register_android_plugin("io.yeyu.markdown", "AiCredentials")?;
+            let plugin = api.register_android_plugin("io.inkletter.markdown", "AiCredentials")?;
             app.manage(Models {
                 lock: Mutex::new(()),
                 credentials: Credentials(plugin),

@@ -5,16 +5,32 @@ use crate::store::Store;
 pub(super) struct Credentials;
 
 #[cfg(not(target_os = "android"))]
+const SERVICE: &str = "io.inkletter.markdown.ai";
+#[cfg(not(target_os = "android"))]
+const LEGACY_SERVICE: &str = "io.yeyu.markdown.ai";
+
+#[cfg(not(target_os = "android"))]
 impl Credentials {
-    fn entry(account: &str) -> Result<keyring::Entry, String> {
-        keyring::Entry::new("io.yeyu.markdown.ai", account)
+    fn entry_for(service: &str, account: &str) -> Result<keyring::Entry, String> {
+        keyring::Entry::new(service, account)
             .map_err(|error| format!("系统凭据存储不可用：{error}"))
+    }
+
+    fn entry(account: &str) -> Result<keyring::Entry, String> {
+        Self::entry_for(SERVICE, account)
     }
 
     fn system_get(account: &str) -> Result<Option<String>, String> {
         match Self::entry(account)?.get_password() {
             Ok(secret) => Ok(Some(secret)),
-            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(keyring::Error::NoEntry) => {
+                // 兼容从旧包名 `io.yeyu.markdown` 迁移来的系统凭据。
+                match Self::entry_for(LEGACY_SERVICE, account)?.get_password() {
+                    Ok(secret) => Ok(Some(secret)),
+                    Err(keyring::Error::NoEntry) => Ok(None),
+                    Err(error) => Err(format!("系统凭据存储不可用：{error}")),
+                }
+            }
             Err(error) => Err(format!("系统凭据存储不可用：{error}")),
         }
     }

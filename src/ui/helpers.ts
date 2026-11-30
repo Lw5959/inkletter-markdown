@@ -8,6 +8,14 @@ export interface FlatFileEntry {
   kind?: WorkspaceEntry['kind']
 }
 
+export function isDomElement(value: unknown): value is HTMLElement {
+  return !!value && typeof value === 'object' && (value as Node).nodeType === 1 && typeof (value as Element).closest === 'function'
+}
+
+export function isDomNode(value: unknown): value is Node {
+  return !!value && typeof value === 'object' && typeof (value as Node).nodeType === 'number'
+}
+
 export function selectWithIcon(select: HTMLSelectElement) {
   const field = el('span', { className: 'yy-select-field' })
   field.append(select, el('span', { className: 'yy-icon', html: icons.chevronDown }))

@@ -199,7 +199,8 @@ pub(super) async fn enrich(http: &Client, endpoint: &Url, models: &mut [Discover
     }) {
         return;
     }
-    let Ok(response) = http
+    const MAX_CATALOG_BYTES: usize = 8 * 1024 * 1024;
+    let Ok(mut response) = http
         .get("https://models.dev/api.json")
         .timeout(Duration::from_secs(5))
         .send()
@@ -208,7 +209,20 @@ pub(super) async fn enrich(http: &Client, endpoint: &Url, models: &mut [Discover
     else {
         return;
     };
-    let Ok(catalog) = response.json::<Value>().await else {
+    if response
+        .content_length()
+        .is_some_and(|size| size > MAX_CATALOG_BYTES as u64)
+    {
+        return;
+    }
+    let mut raw = Vec::new();
+    while let Ok(Some(chunk)) = response.chunk().await {
+        if chunk.len() > MAX_CATALOG_BYTES - raw.len() {
+            return;
+        }
+        raw.extend_from_slice(&chunk);
+    }
+    let Ok(catalog) = serde_json::from_slice::<Value>(&raw) else {
         return;
     };
     for model in models {

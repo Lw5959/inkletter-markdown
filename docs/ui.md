@@ -24,7 +24,7 @@
 | `src/ui/plugins.ts` | 插件安装、启停、卸载和命令入口 |
 | `src/ui/mcp-panel.ts` | MCP 本地 `stdio` / 远端 `http` 配置、连接状态管理、工具/资源/提示词浏览、**调用前参数预览与显式许可门控**、工作区授权、复制启动命令、打开待审建议 |
 | `src/ui/dialogs.ts` | 焦点陷阱弹窗管理器：快速打开面板、快捷键录制设置、文件创建/重命名/废纸篓确认弹窗 |
-| `src/ui/shortcuts.ts` | 跨平台（macOS `⌘` / 其余 `Ctrl`）快捷键注册表、冲突检测与 `localStorage`（`yeyu.shortcuts.v1`）持久化 |
+| `src/ui/shortcuts.ts` | 跨平台（macOS `⌘` / 其余 `Ctrl`）快捷键注册表、冲突检测与 `localStorage`（`inkletter.shortcuts.v1`）持久化 |
 | `src/ui/helpers.ts` | 文件树扁平化与模糊匹配、差异 hunk 分组、CLI 参数引号解析、JSON Schema 初始参数生成与剪贴板工具 |
 | `src/ui/icons.ts` | 零外链纯本地内联 SVG 图标集 |
 | `src/ui/shell.css` | 中性色界面与跨 WebView 样式隔离 |
@@ -32,7 +32,7 @@
 
 ## 3. 主题隔离与滚动容器行为
 
-- 界面在 `document.head` 尾部维护独立的 `<style data-yeyu-theme="true">`，在 `setThemes(themes, active)` 时写入当前激活主题的 `styles.join('\n')`。
+- 界面在 `document.head` 尾部维护独立的 `<style data-inkletter-theme="true">`，在 `setThemes(themes, active)` 时写入当前激活主题的 `styles.join('\n')`。
 - 文档滚动容器从共享的 `src/editor/document.css` 读取默认底色与文字色。样式采用零优先级，导入主题可覆盖这些值。
 - 所有界面外壳均使用 `.yy-shell .yy-chrome` 命名空间与 `--yy-*` 自定义属性，导入主题切换窗口颜色时保留操作入口和布局。
 - `setState` 会同步更新 `.yy-paper.document-theme` 的 `data-mode`、`data-focus`、`data-typewriter`、`data-spellcheck`、`data-readonly`、`data-editable` 和 `aria-readonly`，配合打字机模式底部留白及只读状态提示。

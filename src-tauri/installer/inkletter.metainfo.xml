@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.yeyu.markdown</id>
+  <id>io.inkletter.markdown</id>
   <metadata_license>MIT</metadata_license>
   <project_license>MIT</project_license>
   <name>Inkletter Markdown</name>
@@ -11,10 +11,10 @@
     <p>Write in the live editor or edit the Markdown source. Open local folders, organize documents with the outline, and export to HTML and PDF.</p>
     <p xml:lang="zh-CN">使用实时视图或源码模式编辑 Markdown。打开本地文件夹，通过大纲整理文档，并导出为 HTML 或 PDF。</p>
   </description>
-  <developer id="io.yeyu">
+  <developer id="io.inkletter">
     <name>Inkletter Markdown contributors</name>
   </developer>
-  <launchable type="desktop-id">io.yeyu.markdown.desktop</launchable>
+  <launchable type="desktop-id">io.inkletter.markdown.desktop</launchable>
   <url type="homepage">https://github.com/Lw5959/inkletter-markdown</url>
   <url type="bugtracker">https://github.com/Lw5959/inkletter-markdown/issues</url>
   <content_rating type="oars-1.1"/>

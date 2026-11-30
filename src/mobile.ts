@@ -25,12 +25,13 @@ type Document = Origin & { text: string }
 type Draft = { origin: Origin | null; text: string; selection: Selection }
 type WorkspaceFile = { uri: string; name: string; path: string; kind?: 'image' }
 type RecentFile = { uri: string; name: string }
-type Session = { theme: string; animations: boolean; autoCheckUpdates?: boolean; mode: EditorMode; draft?: Draft; recoveries?: Draft[];
+type Session = { theme: string; animations: boolean; autoCheckUpdates?: boolean; remoteImages?: boolean; mode: EditorMode; draft?: Draft; recoveries?: Draft[];
   recent?: RecentFile[]; workspace?: string; presentation?: Presentation; services?: MobileServiceSettings }
-type PageRow = { label: string; icon?: string; checked?: boolean; action: (button: HTMLButtonElement) => void }
+type PageRow = { label: string; icon?: string; checked?: boolean; indent?: number; action: (button: HTMLButtonElement) => void }
 type BackGesture = { phase: 'start' | 'progress' | 'cancel'; progress: number; edge: 'left' | 'right' }
 
 const recentLimit = 12
+const recoveryLimit = 8
 
 let origin: Origin | null = null
 let saved = ''
@@ -38,6 +39,7 @@ let mode: EditorMode = 'live'
 let theme = 'default'
 let animations = true
 let autoCheckUpdates = false
+let remoteImages = false
 let hasDocument = false
 let recoveries: Draft[] = []
 let recent: RecentFile[] = []
@@ -70,11 +72,13 @@ const editor = createEditor(host, {
   onChange: () => {
     if (replacing) return
     revision++
-    dirty = true
+    const current = editor.getMarkdown()
+    // 撤销回已保存内容时恢复清洁状态，避免持续显示未保存并反复写盘。
+    dirty = !!origin ? current !== saved : current !== ''
     refresh()
     scheduleCheckpoint()
   },
-  onSelectionChange: () => { if (dirty && !replacing) scheduleCheckpoint() },
+  onSelectionChange: () => {},
   resolveImage: resolveMobileImage,
   onOpenLink: url => operate(() => followLink(url)),
 })
@@ -91,16 +95,28 @@ const canvas = document.createElement('canvas')
 canvas.width = canvas.height = 1
 const colorPixel = canvas.getContext('2d', { willReadFrequently: true })
 let barStyle = ''
-const appearance = createAppearance(paper, syncSystemBars)
+const appearance = createAppearance(paper, undefined, syncSystemBars)
 
 const live = modeButton('实时', 'live')
 const source = modeButton('源码', 'source')
-const finder = new FindBar({ dispatch(action) {
-  if (action.type === 'find') {
-    try { refresh(find(editor, action.query, action.operation)) }
-    catch (error) { report(error) }
-  }
-}, onClose: () => editor.focus() })
+const finder = new FindBar({
+  dispatch(action) {
+    if (action.type === 'find') {
+      if (action.operation.startsWith('replace') && presentation.readonly) {
+        refresh('请先关闭只读模式')
+        return
+      }
+      try { refresh(find(editor, action.query, action.operation)) }
+      catch (error) { report(error) }
+    }
+  },
+  onClose: () => editor.focus(),
+  getSelectionText: () => {
+    const { anchor, head } = editor.getSelection()
+    if (anchor === head) return ''
+    return editor.getMarkdown().slice(Math.min(anchor, head), Math.max(anchor, head))
+  },
+})
 const stage = el('div', { className: 'yy-mobile-stage' }, paper, finder.element)
 const footer = el('footer', { className: 'yy-mobile-footer yy-chrome' },
   el('div', { className: 'yy-mobile-modes', attrs: { role: 'group', 'aria-label': '编辑模式' } }, live, source),
@@ -195,10 +211,12 @@ function report(error: unknown) { refresh(reason(error)) }
 
 function syncSystemBars() {
   if (!colorPixel) return
-  colorPixel.fillStyle = getComputedStyle(header).backgroundColor
+  const visibleHeader = hasDocument ? header : homeHeader
+  colorPixel.clearRect(0, 0, 1, 1)
+  colorPixel.fillStyle = getComputedStyle(visibleHeader).backgroundColor
   colorPixel.fillRect(0, 0, 1, 1)
   const color = '#' + Array.from(colorPixel.getImageData(0, 0, 1, 1).data).slice(0, 3).map(value => value.toString(16).padStart(2, '0')).join('')
-  const light = document.documentElement.dataset.yeyuAppearance !== 'dark'
+  const light = document.documentElement.dataset.inkletterAppearance !== 'dark'
   if (barStyle === color + light) return
   barStyle = color + light
   void invoke('android_appearance', { light, color }).catch(() => { barStyle = '' })
@@ -214,7 +232,7 @@ function setTheme(value: string) {
 
 function setAnimations(value: boolean) {
   animations = value
-  document.documentElement.dataset.yeyuMotion = value ? 'on' : 'off'
+  document.documentElement.dataset.inkletterMotion = value ? 'on' : 'off'
   if (!motion.enabled()) motion.reset()
   syncBackNavigation()
 }
@@ -245,6 +263,10 @@ function showDocument(value: Document | null, draft?: Draft, opened = true) {
       saved = ''
     }
     if (draft) origin = draft.origin
+    if (presentation.readonly) {
+      presentation = { ...presentation, readonly: false }
+      editor.setPresentation(presentation)
+    }
     imageSources.clear()
     editor.setMarkdown(draft?.text ?? saved)
     if (draft) editor.select(draft.selection, false)
@@ -260,7 +282,7 @@ function showDocument(value: Document | null, draft?: Draft, opened = true) {
 function checkpoint() {
   window.clearTimeout(timer)
   timer = 0
-  const session: Session = { theme, animations, autoCheckUpdates, mode, recoveries, recent, workspace, presentation, services: serviceSettings }
+  const session: Session = { theme, animations, autoCheckUpdates, remoteImages, mode, recoveries, recent, workspace, presentation, services: serviceSettings }
   if (dirty) session.draft = { origin, text: editor.getMarkdown(), selection: editor.getSelection() }
   const next = pending.then(() => invoke<void>('android_save_session', { session }))
   pending = next.catch(() => {})
@@ -269,7 +291,7 @@ function checkpoint() {
 
 function scheduleCheckpoint() {
   window.clearTimeout(timer)
-  timer = window.setTimeout(() => { void checkpoint().catch(report) }, 400)
+  timer = window.setTimeout(() => { void checkpoint().catch(report) }, 800)
 }
 
 function operate(action: () => Promise<unknown>) {
@@ -315,7 +337,8 @@ async function workspaceResource(uri: string, url: string) {
 }
 
 function resolveMobileImage(url: string) {
-  if (/^(?:https?:\/\/|data:image\/)/i.test(url)) return url
+  if (/^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon);base64,[a-z0-9+/=]+$/i.test(url.trim())) return url
+  if (/^https?:\/\//i.test(url)) return remoteImages ? url : ''
   const uri = origin?.uri
   if (!uri) return ''
   const cached = imageSources.get(url)
@@ -442,11 +465,40 @@ async function recoverDraft(draft: Draft) {
 }
 
 function showRecoveries() {
-  showListPage('恢复草稿', recoveries.map(draft => ({ label: draft.origin?.name ?? '未命名.md', icon: icons.file,
-    action: () => operate(async () => { if (await recoverDraft(draft)) pages.closeAll() }) })))
+  if (!recoveries.length) {
+    pages.push('恢复草稿', el('div', { className: 'yy-mobile-file-page' }, el('p', { className: 'yy-mobile-page-message', text: '暂无未保存草稿' })))
+    return
+  }
+  const list = el('div', { className: 'yy-mobile-file-list', attrs: { 'data-page-scroll': '' } })
+  const render = () => {
+    list.replaceChildren(...recoveries.map(draft => {
+      const label = draft.origin?.name ?? '未命名.md'
+      const openBtn = actionRow({
+        label, icon: icons.file,
+        action: () => operate(async () => { if (await recoverDraft(draft)) pages.closeAll() }),
+      })
+      const removeBtn = el('button', { className: 'yy-btn yy-btn-sm yy-btn-ghost', type: 'button', text: '删除', attrs: { 'aria-label': '删除草稿 ' + label } })
+      removeBtn.addEventListener('click', () => operate(async () => {
+        recoveries = recoveries.filter(item => item !== draft)
+        await checkpoint()
+        refresh()
+        if (!recoveries.length) pages.back()
+        else render()
+      }))
+      return el('div', { className: 'yy-mobile-row-group', attrs: { style: 'display:flex;align-items:center;gap:8px;' } }, openBtn, removeBtn)
+    }))
+  }
+  const clearAll = launchButton('清空全部草稿', icons.trash, () => operate(async () => {
+    recoveries = []
+    await checkpoint()
+    refresh()
+    pages.back()
+  }))
+  render()
+  pages.push('恢复草稿', el('div', { className: 'yy-mobile-file-page' }, list, el('div', { className: 'yy-mobile-file-actions' }, clearAll)))
 }
 
-async function writeDocument(copy: boolean): Promise<boolean> {
+async function writeDocument(copy: boolean, forceOverwrite = false): Promise<boolean> {
   const existing = copy || !origin?.writable ? null : origin
   const name = origin?.name.replace(/\.[^.]+$/, '') ?? '未命名'
   const uri = existing?.uri ?? await pick(`${name}${copy ? '-副本' : ''}.md`)
@@ -457,7 +509,10 @@ async function writeDocument(copy: boolean): Promise<boolean> {
   // 如果文件提供方写入失败，尝试从应用私有目录恢复当前编辑稿。
   await checkpoint().catch(report)
   try {
-    const { text: savedText, ...metadata } = await invoke<Document>('android_write', { uri, text, bom, expected: existing?.version ?? null })
+    // 通过 SAF 新选定目标路径（另存副本或只读另存）或用户明确选择覆盖时允许覆写非空文件。
+    const { text: savedText, ...metadata } = await invoke<Document>('android_write', {
+      uri, text, bom, expected: existing?.version ?? null, overwrite: !existing || forceOverwrite,
+    })
     origin = metadata
     rememberOpened(metadata)
     saved = savedText
@@ -467,10 +522,12 @@ async function writeDocument(copy: boolean): Promise<boolean> {
     return true
   } catch (error) {
     if (!existing || (error as { kind?: string })?.kind !== 'conflict') throw error
-    const answer = await choosePage('文件已被其他应用修改', '可以载入磁盘上的版本，或把当前编辑另存为副本。', [
-      { label: '继续编辑', value: 'cancel' }, { label: '载入磁盘', value: 'reload' }, { label: '另存副本', value: 'copy', primary: true },
+    const answer = await choosePage('文件已被其他应用修改', '可以载入磁盘上的版本、另存为副本，或用当前内容覆盖磁盘文件。', [
+      { label: '继续编辑', value: 'cancel' }, { label: '载入磁盘', value: 'reload' },
+      { label: '覆盖磁盘', value: 'overwrite' }, { label: '另存副本', value: 'copy', primary: true },
     ])
     if (answer === 'copy') return writeDocument(true)
+    if (answer === 'overwrite') return writeDocument(false, true)
     if (answer === 'reload' && await confirmDiscard()) {
       showDocument(await read(uri))
       await checkpoint()
@@ -489,6 +546,7 @@ function actionRow(row: PageRow) {
   const button = el('button', { className: 'yy-mobile-row', type: 'button' },
     ...(row.icon ? [el('span', { className: 'yy-mobile-row-icon', html: row.icon })] : []),
     el('span', { text: row.label }))
+  if (row.indent) button.style.paddingInlineStart = `${14 + row.indent * 14}px`
   if (row.checked !== undefined) setRowChecked(button, row.checked)
   button.addEventListener('click', () => row.action(button))
   return button
@@ -518,7 +576,7 @@ function showListPage(label: string, rows: PageRow[]) {
 function showOutline() {
   const entries = editor.getOutline()
   if (!entries.length) { refresh('大纲为空'); return }
-  showListPage('文档大纲', entries.map(entry => ({ label: entry.title, icon: icons.outline, action: () => {
+  showListPage('文档大纲', entries.map(entry => ({ label: entry.title, icon: icons.outline, indent: Math.max(0, entry.level - 1), action: () => {
     pages.back()
     editor.select({ anchor: entry.from, head: entry.from })
   } })))
@@ -540,19 +598,34 @@ function setPresentation(value: Presentation) {
 }
 
 function showPresentation() {
-  showListPage('阅读与编辑', ([['focus', '专注'], ['typewriter', '打字机'], ['spellcheck', '拼写检查'], ['readonly', '只读']] as const)
-    .map(([key, label]) => ({ label, checked: !!presentation[key], action: button => {
-      setPresentation({ ...presentation, [key]: !presentation[key] })
-      setRowChecked(button, !!presentation[key])
+  showListPage('阅读与编辑', [
+    ...([['focus', '专注'], ['typewriter', '打字机'], ['spellcheck', '拼写检查'], ['readonly', '只读']] as const)
+      .map(([key, label]) => ({ label, checked: !!presentation[key], action: (button: HTMLButtonElement) => {
+        setPresentation({ ...presentation, [key]: !presentation[key] })
+        setRowChecked(button, !!presentation[key])
+        scheduleCheckpoint()
+      } })),
+    { label: '加载远程图片', checked: remoteImages, action: (button: HTMLButtonElement) => {
+      remoteImages = !remoteImages
+      imageSources.clear()
+      setRowChecked(button, remoteImages)
+      if (mode === 'live') {
+        editor.setMode('source')
+        editor.setMode('live')
+      }
       scheduleCheckpoint()
-    } })))
+    } },
+  ])
 }
 
-async function exportDocument(format: 'html' | 'pdf') {
+async function exportDocument(format: 'html' | 'plain-html' | 'pdf') {
   refresh('正在准备 ' + format.toUpperCase())
   const { exportHtml } = await import('./export')
   const name = origin?.name.replace(/\.[^.]+$/, '') ?? '未命名'
-  const html = await exportHtml(editor.getMarkdown(), name, { resolveImage: resolveMobileImage }, builtinThemes.find(item => item.id === theme), false, appearance.get())
+  const html = await exportHtml(
+    editor.getMarkdown(), name, { resolveImage: resolveMobileImage },
+    builtinThemes.find(item => item.id === theme), format === 'plain-html', appearance.get(),
+  )
   if (format === 'pdf') {
     await invoke('android_print', { name, html })
     refresh('已打开系统打印预览')
@@ -560,8 +633,8 @@ async function exportDocument(format: 'html' | 'pdf') {
   else {
     const uri = await pick(name + '.html', 'text/html')
     if (!uri) { refresh(); return }
-    await invoke('android_write', { uri, text: html, bom: false, expected: null })
-    refresh('已导出 HTML')
+    await invoke('android_write', { uri, text: html, bom: false, expected: null, overwrite: true })
+    refresh(format === 'plain-html' ? '已导出无样式 HTML' : '已导出 HTML')
   }
 }
 
@@ -576,8 +649,19 @@ const mobileUpdatePreferences: UpdatePreferences = {
 }
 const findMobileUpdate = (source: UpdateSource) => checkPublishedPackage({ source, beforeInstall: checkpoint })
 
+let updatePageOpen = false
+
 function showMobileUpdate() {
-  showUpdate(findMobileUpdate, { open: pages.push }, mobileUpdatePreferences)
+  if (updatePageOpen) return
+  updatePageOpen = true
+  showUpdate(findMobileUpdate, {
+    open(label, contents, dispose) {
+      pages.push(label, contents, () => {
+        updatePageOpen = false
+        dispose?.()
+      })
+    },
+  }, mobileUpdatePreferences)
 }
 
 async function openService(page: MobileServicePage) {
@@ -697,6 +781,7 @@ function showActions() {
       } },
       { label: '导出与打印', icon: icons.save, action: () => showListPage('导出与打印', [
         { label: '导出 HTML', action: returnToEditor(() => exportDocument('html')) },
+        { label: '导出无样式 HTML', action: returnToEditor(() => exportDocument('plain-html')) },
         { label: '打印或保存 PDF', action: returnToEditor(() => exportDocument('pdf')) },
       ]) },
     ] : []),
@@ -718,6 +803,7 @@ async function start() {
   setTheme(session?.theme ?? 'default')
   setAnimations(session?.animations !== false)
   autoCheckUpdates = session?.autoCheckUpdates === true
+  remoteImages = session?.remoteImages === true
   setMode(session?.mode === 'source' ? 'source' : 'live')
   if (session?.presentation) setPresentation(session.presentation)
   workspace = session?.workspace
@@ -731,8 +817,15 @@ async function start() {
     }).slice(0, recentLimit)
   }
   renderRecent(landingList)
-  // 首页只恢复入口与记录，由用户主动挑选文件或恢复草稿。
-  recoveries = [...(session?.recoveries ?? []), ...(session?.draft ? [session.draft] : [])]
+  // 首页只恢复入口与记录，由用户主动挑选文件或恢复草稿；按来源去重并限制保留条数避免会话膨胀。
+  const rawRecoveries = [...(session?.recoveries ?? []), ...(session?.draft ? [session.draft] : [])]
+  const seenDrafts = new Set<string>()
+  recoveries = rawRecoveries.reverse().filter(item => {
+    const key = item.origin?.uri ?? `untitled:${item.text.slice(0, 128)}:${item.text.length}`
+    if (seenDrafts.has(key)) return false
+    seenDrafts.add(key)
+    return true
+  }).slice(0, recoveryLimit).reverse()
   refresh()
   void showAutomaticUpdate(findMobileUpdate, mobileUpdatePreferences, {
     open: (title, contents) => { if (!pages.active) pages.push(title, contents) },
@@ -768,7 +861,7 @@ function previewBack() {
   }
 }
 
-window.addEventListener('yeyu:android-back-gesture', event => {
+window.addEventListener('inkletter:android-back-gesture', event => {
   const gesture = (event as CustomEvent<BackGesture>).detail
   if (gesture.phase === 'start') motion.startBack(previewBack, gesture.edge)
   else if (gesture.phase === 'progress') motion.progressBack(gesture.progress)
@@ -781,7 +874,8 @@ function backAction(): (() => void) | null {
   const page = pages.active
   if (page) return () => { if (pages.active === page) pages.back() }
   if (finder.visible) return () => { if (!pages.active) finder.close() }
-  if (!hasDocument && !busy) return null
+  if (!hasDocument) return null
+  if (busy) return () => {}
   const id = documentId
   return () => {
     if (pages.active || id !== documentId) return
@@ -793,7 +887,7 @@ function backAction(): (() => void) | null {
   }
 }
 
-window.addEventListener('yeyu:android-back', event => {
+window.addEventListener('inkletter:android-back', event => {
   const action = backAction()
   if (!action) return
   event.preventDefault()

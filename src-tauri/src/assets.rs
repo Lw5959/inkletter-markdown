@@ -40,13 +40,23 @@ fn media_subdir(document: &Path) -> Result<String, String> {
 }
 
 fn media_folder(document: &Path, subdir: &str) -> Result<PathBuf, String> {
-    let folder = document.parent().ok_or("文档缺少所在目录")?;
-    let assets = folder.join(subdir);
-    fs::create_dir_all(&assets).map_err(err)?;
-    if !canonical(&assets)
-        .map_err(err)?
-        .starts_with(canonical(folder).map_err(err)?)
+    if subdir.is_empty()
+        || Path::new(subdir)
+            .components()
+            .any(|component| !matches!(component, std::path::Component::Normal(_)))
     {
+        return Err("图片目录名称无效".into());
+    }
+    let folder = canonical(document.parent().ok_or("文档缺少所在目录")?).map_err(err)?;
+    let assets = folder.join(subdir);
+    if let Ok(meta) = fs::symlink_metadata(&assets)
+        && meta.file_type().is_symlink()
+    {
+        return Err("图片目录不能为符号链接".into());
+    }
+    fs::create_dir_all(&assets).map_err(err)?;
+    let assets = canonical(&assets).map_err(err)?;
+    if !assets.starts_with(&folder) {
         return Err("图片目录指向文档目录之外".into());
     }
     Ok(assets)
@@ -88,9 +98,21 @@ pub struct Relocated {
     original: Option<PathBuf>,
 }
 
+const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+
 #[tauri::command]
 pub async fn image_copy(document: PathBuf, image: PathBuf) -> Result<Relocated, String> {
     let source = resolved(&document, &image)?;
+    if image_mime(&source).is_none() {
+        return Err("文件缺少受支持的图片扩展名".into());
+    }
+    let meta = fs::metadata(&source).map_err(err)?;
+    if !meta.is_file() {
+        return Err("图片需要是受支持类型的本地文件".into());
+    }
+    if meta.len() > MAX_IMAGE_BYTES {
+        return Err("图片文件超过 32 MiB 上限".into());
+    }
     let bytes = fs::read(&source).map_err(err)?;
     let path = media_copy(&document, &file_name(&source), &bytes)?;
     let destination = resolved(&document, Path::new(&path))?;
@@ -275,14 +297,24 @@ pub async fn image_remove(
     paths: Vec<PathBuf>,
     references: Vec<PathBuf>,
 ) -> Result<(), String> {
-    if paths.iter().any(|path| image_mime(path).is_none()) {
-        return Err("只能移动图片资源".into());
+    let mut normalized = Vec::with_capacity(paths.len());
+    for path in paths {
+        if image_mime(&path).is_none() {
+            return Err("只能移动图片资源".into());
+        }
+        // 先按同一规范化规则解析待删路径，避免符号链接或路径别名导致误删仍在引用的图片。
+        if let Ok(resolved_path) = resolved(&document, &path) {
+            if image_mime(&resolved_path).is_none() {
+                return Err("只能移动图片资源".into());
+            }
+            normalized.push(resolved_path);
+        }
     }
     let used: std::collections::HashSet<_> = references
         .iter()
         .filter_map(|reference| resolved(&document, reference).ok())
         .collect();
-    trash::delete_all(paths.into_iter().filter(|path| !used.contains(path))).map_err(err)
+    trash::delete_all(normalized.into_iter().filter(|path| !used.contains(path))).map_err(err)
 }
 
 #[tauri::command]

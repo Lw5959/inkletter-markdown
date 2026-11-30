@@ -18,7 +18,7 @@ if (!target) throw new Error('macOS 发布包必须采用独立的 ARM64 或 Int
 
 const run = (command, args) => execFileSync(command, args, { stdio: 'inherit' })
 const output = resolve(directory)
-const name = 'Yeyu_' + version + '_macos-' + target
+const name = 'Inkletter_' + version + '_macos-' + target
 mkdirSync(output, { recursive: true })
 const stage = mkdtempSync(join(output, '.macos-'))
 try {

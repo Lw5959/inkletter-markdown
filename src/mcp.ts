@@ -45,6 +45,8 @@ export class Protocol {
       }
       Object.assign(connection, { status: 'connected', items })
     } catch (error) {
+      // 若用户在连接过程中点击了断开或移除了该服务，不再把状态覆盖为连接异常。
+      if (!this.view.connections.includes(connection) || (connection as McpConnection).status !== 'connecting') return
       Object.assign(connection, { status: 'error', error: reason(error) })
     }
     this.show()

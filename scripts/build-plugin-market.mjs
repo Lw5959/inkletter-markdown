@@ -3,8 +3,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameS
 import { join, resolve } from 'node:path'
 
 const [source = 'examples/plugins', destination = 'release/plugin-market'] = process.argv.slice(2)
-const packages = readdirSync(source).filter(name => name.endsWith('.yeyu-plugin.json')).sort()
-if (!packages.length) throw new Error('目录中没有 .yeyu-plugin.json 插件包')
+const packages = readdirSync(source).filter(name => name.endsWith('.inkletter-plugin.json')).sort()
+if (!packages.length) throw new Error('目录中没有 .inkletter-plugin.json 插件包')
 const ids = new Set()
 const validText = (value, length = 120) => typeof value === 'string' && value.trim()
   && [...value].length <= length && !/\p{Cc}/u.test(value)
@@ -23,7 +23,7 @@ const plugins = packages.map(file => {
   }
   ids.add(id)
   const sha256 = createHash('sha256').update(bytes).digest('hex')
-  const download = `packages/${id}-${sha256}.yeyu-plugin.json`
+  const download = `packages/${id}-${sha256}.inkletter-plugin.json`
   const { description, author, license } = market
   return { entry: { apiVersion, id, name, version, description, author, license, sha256, download }, bytes,
     featured: market.featured === true }

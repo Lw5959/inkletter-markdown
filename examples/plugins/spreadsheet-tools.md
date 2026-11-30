@@ -23,10 +23,10 @@
 
 ## 开发
 
-源码为 [spreadsheet-tools.mjs](spreadsheet-tools.mjs)。三个命令都是接收和返回文本的同步函数。修改模块后，从仓库根目录执行下面的命令。在页屿中从文件重装，核对含引号、空值和管道符的转换。使用同一数据再导回 CSV，可核对内容保留情况。[页屿插件开发指南](../../docs/plugins.md)
+源码为 [spreadsheet-tools.mjs](spreadsheet-tools.mjs)。三个命令都是接收和返回文本的同步函数。修改模块后，从仓库根目录执行下面的命令。在墨笺中从文件重装，核对含引号、空值和管道符的转换。使用同一数据再导回 CSV，可核对内容保留情况。[墨笺插件开发指南](../../docs/plugins.md)
 
 ```sh
-pnpm plugin:pack examples/plugins/spreadsheet-tools.yeyu-plugin.json examples/plugins/spreadsheet-tools.mjs
+pnpm plugin:pack examples/plugins/spreadsheet-tools.inkletter-plugin.json examples/plugins/spreadsheet-tools.mjs
 ```
 
-转换流程参考了 CSV 转 Markdown 和电子表格双向转换工具。实现与测试样稿由页屿编写。[csvtomd](https://github.com/mplewis/csvtomd) · [Table to Markdown Converter](https://github.com/turhe123/table-to-markdown-local)
+转换流程参考了 CSV 转 Markdown 和电子表格双向转换工具。实现与测试样稿由墨笺编写。[csvtomd](https://github.com/mplewis/csvtomd) · [Table to Markdown Converter](https://github.com/turhe123/table-to-markdown-local)

@@ -27,7 +27,7 @@ export function openSkills(modals: DialogPresenter, skills: () => AiSkill[], dis
       error.hidden = false
     } finally {
       busy = load.disabled = list.inert = false
-      if (dialog.isConnected && !dialog.contains(document.activeElement)) load.focus({ preventScroll: true })
+      if (dialog.isConnected && !dialog.contains(dialog.ownerDocument.activeElement)) load.focus({ preventScroll: true })
     }
   }
 

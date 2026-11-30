@@ -1,7 +1,9 @@
 use super::{
-    MAX_PACKAGE, Package, PluginView, Plugins, install, label, list, newer_than, read_package,
-    supports_api,
+    MAX_PACKAGE, Package, PluginView, Plugins, install_async, label, list, newer_than,
+    read_package, supports_api,
 };
+#[cfg(test)]
+use super::install;
 use crate::{
     ai::{configured_endpoint, safe_endpoint},
     store::Store,
@@ -22,16 +24,17 @@ const INDEX_VERSION: u32 = 1;
 const MAX_INDEX: usize = 1024 * 1024;
 const BUNDLED: &[&[u8]] = &[
     #[cfg(not(target_os = "android"))]
-    include_bytes!("../../../examples/plugins/opencode.yeyu-plugin.json"),
-    include_bytes!("../../../examples/plugins/batch-format.yeyu-plugin.json"),
-    include_bytes!("../../../examples/plugins/image-organizer.yeyu-plugin.json"),
-    include_bytes!("../../../examples/plugins/table-layout.yeyu-plugin.json"),
-    include_bytes!("../../../examples/plugins/spreadsheet-tools.yeyu-plugin.json"),
-    include_bytes!("../../../examples/plugins/chinese-typography.yeyu-plugin.json"),
-    include_bytes!("../../../examples/plugins/document-toc.yeyu-plugin.json"),
-    include_bytes!("../../../examples/plugins/trim-lines.yeyu-plugin.json"),
-    include_bytes!("../../../examples/plugins/task-list.yeyu-plugin.json"),
-    include_bytes!("../../../examples/plugins/heading-levels.yeyu-plugin.json"),
+    include_bytes!("../../../examples/plugins/opencode.inkletter-plugin.json"),
+    include_bytes!("../../../examples/plugins/batch-format.inkletter-plugin.json"),
+    #[cfg(not(target_os = "android"))]
+    include_bytes!("../../../examples/plugins/image-organizer.inkletter-plugin.json"),
+    include_bytes!("../../../examples/plugins/table-layout.inkletter-plugin.json"),
+    include_bytes!("../../../examples/plugins/spreadsheet-tools.inkletter-plugin.json"),
+    include_bytes!("../../../examples/plugins/chinese-typography.inkletter-plugin.json"),
+    include_bytes!("../../../examples/plugins/document-toc.inkletter-plugin.json"),
+    include_bytes!("../../../examples/plugins/trim-lines.inkletter-plugin.json"),
+    include_bytes!("../../../examples/plugins/task-list.inkletter-plugin.json"),
+    include_bytes!("../../../examples/plugins/heading-levels.inkletter-plugin.json"),
 ];
 
 type CatalogCache = Arc<Mutex<Option<Catalog>>>;
@@ -367,7 +370,7 @@ pub async fn plugin_market_install(
             offer.decode(&bytes)?
         }
     };
-    let installed = install(&store, &plugins, package, Some(&offer.version))?;
+    let installed = install_async(&store, &plugins, package, Some(&offer.version)).await?;
     Ok(InstallResult {
         catalog: catalog.view(&installed),
         installed,
@@ -408,14 +411,14 @@ mod tests {
         let trim = catalog
             .offers
             .iter()
-            .find(|offer| offer.entry.id == "yeyu.trim-lines")
+            .find(|offer| offer.entry.id == "inkletter.trim-lines")
             .unwrap();
         let Location::Bundled(raw) = trim.location else {
             unreachable!()
         };
         let mut listing = serde_json::to_value(&trim.entry).unwrap();
         listing["version"] = "1.0.1".into();
-        listing["download"] = "packages/trim-lines.yeyu-plugin.json".into();
+        listing["download"] = "packages/trim-lines.inkletter-plugin.json".into();
         let index = json!({ "name": "开发目录", "schemaVersion": 1, "plugins": [listing] });
         let fetched = Catalog::remote(
             Url::parse("https://example.test/market/index.json").unwrap(),
@@ -428,7 +431,7 @@ mod tests {
         };
         assert_eq!(
             url.as_str(),
-            "https://example.test/market/packages/trim-lines.yeyu-plugin.json"
+            "https://example.test/market/packages/trim-lines.inkletter-plugin.json"
         );
         assert!(matches!(
             offer.view(Some("1.0.0")).availability,

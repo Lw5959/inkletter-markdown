@@ -59,15 +59,28 @@ fn listed(name: &str, include_hidden: bool) -> bool {
         && (include_hidden || !name.starts_with('.'))
 }
 
+const MAX_TREE_DEPTH: usize = 24;
+const MAX_TREE_ENTRIES: usize = 20_000;
+const MAX_SEARCH_FILE_BYTES: u64 = 8 * 1024 * 1024;
+
 fn read_tree(
     root: &Path,
     directory: &Path,
     hidden: bool,
     all: bool,
     filter: Option<&glob::Pattern>,
+    depth: usize,
+    visited: &mut usize,
 ) -> Result<Vec<Entry>, String> {
+    if depth > MAX_TREE_DEPTH {
+        return Ok(Vec::new());
+    }
     let mut output = Vec::new();
     for entry in fs::read_dir(directory).map_err(err)?.flatten() {
+        if *visited >= MAX_TREE_ENTRIES {
+            break;
+        }
+        *visited += 1;
         let path = entry.path();
         let name = file_name(&path);
         let Ok(kind) = entry.file_type() else {
@@ -77,7 +90,7 @@ fn read_tree(
             continue;
         }
         if kind.is_dir() {
-            if let Ok(children) = read_tree(root, &path, hidden, all, filter)
+            if let Ok(children) = read_tree(root, &path, hidden, all, filter, depth + 1, visited)
                 && (filter.is_none() || !children.is_empty())
             {
                 output.push(Entry {
@@ -153,6 +166,12 @@ pub fn search(
         if !entry.file_type().is_file() || !markdown(path) {
             continue;
         }
+        if entry
+            .metadata()
+            .is_ok_and(|meta| meta.len() > MAX_SEARCH_FILE_BYTES)
+        {
+            continue;
+        }
         let Ok(content) = fs::read_to_string(path) else {
             continue;
         };
@@ -182,13 +201,61 @@ pub fn search(
 fn name_component(name: &str) -> Result<&str, String> {
     let name = name.trim();
     let mut parts = Path::new(name).components();
-    if name.contains(['/', '\\', '\0'])
+    let stem = name.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    let reserved = matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    if name.contains(['/', '\\', '\0', ':'])
+        || name.ends_with('.')
+        || reserved
         || !matches!(parts.next(), Some(Component::Normal(_)))
         || parts.next().is_some()
     {
         return Err("请输入一个有效的文件名".into());
     }
     Ok(name)
+}
+
+/// 仅规范化父目录，保留末段文件名本身（避免删除或重命名符号链接时误伤其指向的目标文件）。
+fn entry_inside(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    let candidate = if path.is_absolute() {
+        path.to_owned()
+    } else {
+        root.join(path)
+    };
+    let parent = candidate.parent().ok_or("路径超出当前工作区")?;
+    let name = candidate.file_name().ok_or("路径超出当前工作区")?;
+    let parent = canonical(parent).map_err(err)?;
+    if !parent.starts_with(root) {
+        return Err("路径超出当前工作区".into());
+    }
+    let resolved = parent.join(name);
+    if resolved.symlink_metadata().is_err() {
+        return Err("找不到目标文件或文件夹".into());
+    }
+    Ok(resolved)
 }
 
 #[tauri::command]
@@ -216,7 +283,8 @@ pub async fn workspace_tree(
         .map(glob::Pattern::new)
         .transpose()
         .map_err(|error| format!("文件过滤规则有误：{error}"))?;
-    read_tree(&root, &root, hidden, all, filter.as_ref())
+    let mut visited = 0;
+    read_tree(&root, &root, hidden, all, filter.as_ref(), 0, &mut visited)
 }
 
 #[tauri::command]
@@ -275,7 +343,7 @@ pub async fn workspace_rename(
     name: String,
 ) -> Result<PathBuf, String> {
     let root = canonical(&root).map_err(err)?;
-    let path = inside(&root, &path)?;
+    let path = entry_inside(&root, &path)?;
     if path == root {
         return Err("无法重命名工作区根目录".into());
     }
@@ -283,8 +351,28 @@ pub async fn workspace_rename(
     if dest == path {
         return Ok(path);
     }
-    if dest.symlink_metadata().is_ok() {
-        return Err("目标名称已存在".into());
+    // 仅当目标与源是同一文件系统条目（如 macOS/Windows 上仅改大小写）时才放行，
+    // 防止在大小写敏感系统上误覆盖同名异大小写的另一文件。
+    if let Ok(dest_meta) = dest.symlink_metadata() {
+        let same_entry = {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                path.symlink_metadata()
+                    .is_ok_and(|src| src.dev() == dest_meta.dev() && src.ino() == dest_meta.ino())
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = dest_meta;
+                canonical(&path)
+                    .ok()
+                    .zip(canonical(&dest).ok())
+                    .is_some_and(|(a, b)| a == b)
+            }
+        };
+        if !same_entry {
+            return Err("目标名称已存在".into());
+        }
     }
     fs::rename(&path, &dest).map_err(err)?;
     Ok(dest)
@@ -293,9 +381,31 @@ pub async fn workspace_rename(
 #[tauri::command]
 pub async fn workspace_trash(root: PathBuf, path: PathBuf) -> Result<(), String> {
     let root = canonical(&root).map_err(err)?;
-    let path = inside(&root, &path)?;
+    let path = entry_inside(&root, &path)?;
     if root == path {
         return Err("无法移除工作区根目录".into());
     }
     trash::delete(path).map_err(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_filename_and_allows_case_only_rename() {
+        assert!(name_component("note.md").is_ok());
+        assert!(name_component("note.md:stream").is_err());
+        assert!(name_component("CON.md").is_err());
+        assert!(name_component("trail.").is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = canonical(dir.path()).unwrap();
+        let note = root.join("note.md");
+        fs::write(&note, "hello").unwrap();
+        let renamed =
+            tauri::async_runtime::block_on(workspace_rename(root.clone(), note, "Note.md".into()))
+                .unwrap();
+        assert_eq!(renamed.file_name().unwrap(), "Note.md");
+    }
 }

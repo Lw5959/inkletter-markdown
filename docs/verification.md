@@ -298,18 +298,18 @@ node tests/editor-browser.mjs
 
 ```sh
 qa_dist=$(mktemp -d)
-YEYU_QA=1 pnpm exec vite build --outDir "$qa_dist"
-qa_config=$(node -p 'JSON.stringify({identifier:"io.yeyu.markdown.qa",build:{frontendDist:process.argv[1],beforeBuildCommand:""}})' "$qa_dist")
+INKLETTER_QA=1 pnpm exec vite build --outDir "$qa_dist"
+qa_config=$(node -p 'JSON.stringify({identifier:"io.inkletter.markdown.qa",build:{frontendDist:process.argv[1],beforeBuildCommand:""}})' "$qa_dist")
 pnpm tauri build --features qa --config "$qa_config" --no-bundle --ci
-node scripts/native-qa.mjs src-tauri/target/release/yeyu measure
+node scripts/native-qa.mjs src-tauri/target/release/inkletter measure
 ```
 
-完整验收用 `full` 参数。用 `titlebar` 模拟 WebView 停在旧尺寸，再通过标题栏双击放大和还原，核对 AppKit、WebView、网页视口和状态栏的位置。用 `windows` 在真实窗口核对 Markdown、TXT 同时打开、重复打开聚焦、独立撤销、插件和更新开窗，以及取消或确认放弃编辑。用 `vault` 验证保存测试密钥和重启后鉴权。要核对 macOS 文件关联，给 QA 构建打包 `.app`，将路径传给 `YEYU_QA_FINDER_BUNDLE` 后运行 `finder-open`。设置 `YEYU_QA_FINDER_WARM=1` 可复测已有空白窗口时的打开方式。用 `opencode` 离线安装插件，检查工作区授权，再按生成的配置测试 MCP 搜索、读取、选区、建议和审阅保存。
+完整验收用 `full` 参数。用 `titlebar` 模拟 WebView 停在旧尺寸，再通过标题栏双击放大和还原，核对 AppKit、WebView、网页视口和状态栏的位置。用 `windows` 在真实窗口核对 Markdown、TXT 同时打开、重复打开聚焦、独立撤销、插件和更新开窗，以及取消或确认放弃编辑。用 `vault` 验证保存测试密钥和重启后鉴权。要核对 macOS 文件关联，给 QA 构建打包 `.app`，将路径传给 `INKLETTER_QA_FINDER_BUNDLE` 后运行 `finder-open`。设置 `INKLETTER_QA_FINDER_WARM=1` 可复测已有空白窗口时的打开方式。用 `opencode` 离线安装插件，检查工作区授权，再按生成的配置测试 MCP 搜索、读取、选区、建议和审阅保存。
 
-设置 `YEYU_QA_AI_SETTINGS` 为一份已有 `ai.json` 的路径，再用 `writing-live` 测试其中已选模型。验收在独立目录中使用样稿和测试对话，核对斜杠选用技能、逐轮审批、差异应用、`/compact` 和摘要续接。支持缓存统计的模型可用 `YEYU_QA_CACHE=1` 检查续问命中，支持图片输入的模型可用 `YEYU_QA_VISION=1` 验证读图。macOS 使用该模型在页屿密钥库里的加密记录，临时凭据副本在验收结束后清理。
+设置 `INKLETTER_QA_AI_SETTINGS` 为一份已有 `ai.json` 的路径，再用 `writing-live` 测试其中已选模型。验收在独立目录中使用样稿和测试对话，核对斜杠选用技能、逐轮审批、差异应用、`/compact` 和摘要续接。支持缓存统计的模型可用 `INKLETTER_QA_CACHE=1` 检查续问命中，支持图片输入的模型可用 `INKLETTER_QA_VISION=1` 验证读图。macOS 使用该模型在墨笺密钥库里的加密记录，临时凭据副本在验收结束后清理。
 
-可设置 `YEYU_PANDOC`、`YEYU_TEST_MODEL_URL`、`YEYU_TEST_MODEL`。`YEYU_TEST_THEMES` 接受 `[{ "path": "/path/to/theme.css", "name": "主题名" }]`，`YEYU_TEST_TYPORA` 接受期望从本机发现的主题名列表，例如 `["github", "night"]`。测试本机设置预览与迁移时可设置 `YEYU_TEST_TYPORA_CONFIG=1`。脚本会打印临时证据路径。
+可设置 `INKLETTER_PANDOC`、`INKLETTER_TEST_MODEL_URL`、`INKLETTER_TEST_MODEL`。`INKLETTER_TEST_THEMES` 接受 `[{ "path": "/path/to/theme.css", "name": "主题名" }]`，`INKLETTER_TEST_TYPORA` 接受期望从本机发现的主题名列表，例如 `["github", "night"]`。测试本机设置预览与迁移时可设置 `INKLETTER_TEST_TYPORA_CONFIG=1`。脚本会打印临时证据路径。
 
-可把 `YEYU_TEST_THEME_SNAPSHOTS` 指向验收目录下的 `app-data/themes`，再运行 `pnpm test` 将导入主题加入交互回归。设置 `YEYU_TEST_WEBKIT=1` 并安装 Playwright 的 WebKit 后，可以用同一批主题复测 WebKit。
+可把 `INKLETTER_TEST_THEME_SNAPSHOTS` 指向验收目录下的 `app-data/themes`，再运行 `pnpm test` 将导入主题加入交互回归。设置 `INKLETTER_TEST_WEBKIT=1` 并安装 Playwright 的 WebKit 后，可以用同一批主题复测 WebKit。
 
-运行原生 `full` 验收时可设置 `YEYU_TEST_PUBLIC_MARKET=https://lw5959.github.io/yeyu-plugin-market/index.json`，验证首次打开时的官方目录连接、实际包下载，以及从自定义源恢复到官方市场。
+运行原生 `full` 验收时可设置 `INKLETTER_TEST_PUBLIC_MARKET=https://lw5959.github.io/inkletter-plugin-market/index.json`，验证首次打开时的官方目录连接、实际包下载，以及从自定义源恢复到官方市场。

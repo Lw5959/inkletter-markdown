@@ -43,7 +43,7 @@ export interface ShortcutDefinition {
   editorOnly?: boolean
 }
 
-export const SHORTCUT_STORAGE_KEY = 'yeyu.shortcuts.v1'
+export const SHORTCUT_STORAGE_KEY = 'inkletter.shortcuts.v1'
 
 export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
   { id: 'file.new', label: '新建文档', category: '文件', defaultCombo: 'Mod+N' },
@@ -119,7 +119,11 @@ function normalizeKeyName(raw: string): string {
 export function parseCombo(combo: string): ParsedCombo | null {
   const trimmed = combo.trim()
   if (!trimmed) return null
-  const tokens = trimmed.split('+').map(t => t.trim()).filter(Boolean)
+  // 保留末尾按键本身就是 `+` 的组合（例如 `Mod++`）。
+  const plusKey = trimmed === '+' || trimmed.endsWith('++')
+  const head = plusKey ? trimmed.slice(0, trimmed === '+' ? 0 : -2) : trimmed
+  const tokens = head ? head.split('+').map(t => t.trim()).filter(Boolean) : []
+  if (plusKey) tokens.push('+')
   if (!tokens.length) return null
   const parsed: ParsedCombo = { mod: false, ctrl: false, meta: false, alt: false, shift: false, key: '' }
   for (let i = 0; i < tokens.length; i++) {
@@ -269,11 +273,30 @@ export class ShortcutRegistry {
   private bindings = new Map<ShortcutCommandId, string>()
   private storage: StorageLike | null
   private listeners = new Set<() => void>()
+  private onStorage?: (event: StorageEvent) => void
 
   constructor(storage: StorageLike | null = getDefaultStorage()) {
     this.storage = storage
     this.resetDefaults(false)
     this.load()
+    // 多窗口编辑快捷键时通过 storage 事件自动同步。
+    if (typeof window !== 'undefined' && storage === getDefaultStorage()) {
+      this.onStorage = event => {
+        if (event.key !== null && event.key !== SHORTCUT_STORAGE_KEY) return
+        this.resetDefaults(false)
+        this.load()
+        this.notify()
+      }
+      window.addEventListener('storage', this.onStorage)
+    }
+  }
+
+  destroy() {
+    if (this.onStorage && typeof window !== 'undefined') {
+      window.removeEventListener('storage', this.onStorage)
+      this.onStorage = undefined
+    }
+    this.listeners.clear()
   }
 
   private load() {

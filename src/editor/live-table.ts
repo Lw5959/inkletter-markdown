@@ -21,10 +21,16 @@ export function editingTable(view: EditorView) {
   return { from, to: from + mounts.get(element)!.length }
 }
 
+function isEscaped(line: string, index: number) {
+  let slashes = 0
+  for (let i = index - 1; i >= 0 && line[i] === '\\'; i--) slashes++
+  return slashes % 2 === 1
+}
+
 function cellRange(line: string, column: number) {
-  // 和表格渲染器按未转义竖线分列。单元格范围跳过周围排版空格。
+  // 和表格渲染器按未转义竖线分列（正确统计连续反斜杠奇偶性）。单元格范围跳过周围排版空格。
   const pipes: number[] = []
-  for (let i = 0; i < line.length; i++) if (line[i] === '|' && line[i - 1] !== '\\') pipes.push(i)
+  for (let i = 0; i < line.length; i++) if (line[i] === '|' && !isEscaped(line, i)) pipes.push(i)
   const leading = pipes.length > 0 && !line.slice(0, pipes[0]).trim()
   const trailing = pipes.length > 0 && !line.slice(pipes[pipes.length - 1] + 1).trim()
   const boundaries = [...(leading ? [] : [-1]), ...pipes, ...(trailing ? [] : [line.length])]
@@ -40,7 +46,8 @@ function cellRange(line: string, column: number) {
 }
 
 function cellText(text: string) {
-  return text.replace(/\r\n|[\r\n]/g, ' ').replace(/(?<!\\)\|/g, '\\|')
+  return text.replace(/\r\n|[\r\n]/g, ' ').replace(/(\\*)\|/g, (_match, slashes: string) =>
+    slashes.length % 2 === 1 ? slashes + '|' : slashes + '\\|')
 }
 
 export class LiveTable extends LiveBlock {
@@ -127,6 +134,15 @@ export class LiveTable extends LiveBlock {
     }
     mount.close = close
     const finish = () => { close(); view.focus(); return true }
+    const moveCell = (delta: number) => {
+      const cells = Array.from(element.querySelectorAll<HTMLTableCellElement>('th, td'))
+      const next = cells[cells.indexOf(cell) + delta]
+      if (!next) return finish()
+      close(false)
+      cell.textContent = current
+      this.openCell(view, element, next)
+      return true
+    }
     const editor = new EditorView({ parent: host, state: EditorState.create({ doc: current, selection: { anchor: current.length }, extensions: [
       markdown({ extensions: markdownSyntax }),
       this.inline,
@@ -135,8 +151,11 @@ export class LiveTable extends LiveBlock {
       keymap.of([
         { key: 'Enter', run: finish },
         { key: 'Escape', run: finish },
+        { key: 'Tab', run: () => moveCell(1) },
+        { key: 'Shift-Tab', run: () => moveCell(-1) },
         { key: 'Mod-z', run: () => { finish(); return undo(view) } },
         { key: 'Mod-Shift-z', run: () => { finish(); return redo(view) } },
+        { key: 'Mod-y', run: () => { finish(); return redo(view) } },
         ...defaultKeymap,
       ]),
       EditorView.updateListener.of(update => {

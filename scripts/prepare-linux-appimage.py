@@ -26,10 +26,10 @@ def library_owners():
 
 
 def prepare(appdir, project):
-    original_desktop = appdir / 'Yeyu.desktop'
-    desktop = appdir / 'io.yeyu.markdown.desktop'
-    if not (appdir / 'usr/bin/yeyu').is_file() or not (original_desktop.is_file() or desktop.is_file()):
-        raise SystemExit('请选择从页屿 AppImage 解包得到的目录')
+    original_desktop = appdir / 'Inkletter.desktop'
+    desktop = appdir / 'io.inkletter.markdown.desktop'
+    if not (appdir / 'usr/bin/inkletter').is_file() or not (original_desktop.is_file() or desktop.is_file()):
+        raise SystemExit('请选择从墨笺 AppImage 解包得到的目录')
     by_path, by_name = library_owners()
     packages = set()
     missing = []
@@ -56,18 +56,18 @@ def prepare(appdir, project):
         shutil.copyfile(Path('/usr/share/doc') / package / 'copyright', target)
     # Debian 的版权文件会引用这些许可证正文，打包时一并带上。
     shutil.copytree('/usr/share/common-licenses', appdir / 'usr/share/common-licenses', dirs_exist_ok=True)
-    (docs / 'yeyu').mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(project / 'LICENSE', docs / 'yeyu/copyright')
+    (docs / 'inkletter').mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(project / 'LICENSE', docs / 'inkletter/copyright')
     # appimagetool 用桌面文件名找元数据，AppStream 又要求该文件名与应用标识一致。
     if original_desktop.is_file():
         desktop_entry = Path('usr/share/applications') / desktop.name
-        (appdir / 'usr/share/applications/Yeyu.desktop').rename(appdir / desktop_entry)
+        (appdir / 'usr/share/applications/Inkletter.desktop').rename(appdir / desktop_entry)
         original_desktop.unlink()
         desktop.symlink_to(desktop_entry)
-    metadata = appdir / 'usr/share/metainfo/io.yeyu.markdown.appdata.xml'
+    metadata = appdir / 'usr/share/metainfo/io.inkletter.markdown.appdata.xml'
     metadata.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(project / 'src-tauri/installer/yeyu.metainfo.xml', metadata)
-    print(f'已附带页屿和 {len(packages)} 个系统依赖包的许可证')
+    shutil.copyfile(project / 'src-tauri/installer/inkletter.metainfo.xml', metadata)
+    print(f'已附带墨笺和 {len(packages)} 个系统依赖包的许可证')
 
 
 if __name__ == '__main__':

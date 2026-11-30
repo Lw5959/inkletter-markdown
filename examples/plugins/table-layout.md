@@ -19,7 +19,7 @@ Markdown 解析器先定位表格，排版函数只调整列两侧的空格和�
 rustup target add wasm32-unknown-unknown
 cargo test --locked --manifest-path examples/plugins/workflows/Cargo.toml
 cargo build --locked --release --target wasm32-unknown-unknown --manifest-path examples/plugins/workflows/Cargo.toml --bin table-layout
-pnpm plugin:pack examples/plugins/table-layout.yeyu-plugin.json examples/plugins/workflows/target/wasm32-unknown-unknown/release/table-layout.wasm
+pnpm plugin:pack examples/plugins/table-layout.inkletter-plugin.json examples/plugins/workflows/target/wasm32-unknown-unknown/release/table-layout.wasm
 ```
 
 对齐 Markdown 源码的使用场景参考了 VS Code 的表格格式化命令。[Markdown All in One](https://github.com/yzhang-gh/vscode-markdown#github-flavored-markdown)

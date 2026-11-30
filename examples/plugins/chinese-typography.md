@@ -18,13 +18,13 @@
 
 ## 开发
 
-[Rust 源码](workflows/src/bin/chinese-typography.rs) 用 Pulldown Cmark 识别 Markdown 节点及其源码位置，只在匹配的文本字符之间插入空格。测试覆盖混合行尾、中文、YAML、链接、图片、代码、公式及重复运行。以下命令从仓库根目录执行。[页屿插件开发指南](../../docs/plugins.md) · [Pulldown Cmark 源码](https://github.com/pulldown-cmark/pulldown-cmark)
+[Rust 源码](workflows/src/bin/chinese-typography.rs) 用 Pulldown Cmark 识别 Markdown 节点及其源码位置，只在匹配的文本字符之间插入空格。测试覆盖混合行尾、中文、YAML、链接、图片、代码、公式及重复运行。以下命令从仓库根目录执行。[墨笺插件开发指南](../../docs/plugins.md) · [Pulldown Cmark 源码](https://github.com/pulldown-cmark/pulldown-cmark)
 
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo test --locked --manifest-path examples/plugins/workflows/Cargo.toml --bin chinese-typography
 cargo build --locked --release --target wasm32-unknown-unknown --manifest-path examples/plugins/workflows/Cargo.toml --bin chinese-typography
-pnpm plugin:pack examples/plugins/chinese-typography.yeyu-plugin.json examples/plugins/workflows/target/wasm32-unknown-unknown/release/chinese-typography.wasm
+pnpm plugin:pack examples/plugins/chinese-typography.inkletter-plugin.json examples/plugins/workflows/target/wasm32-unknown-unknown/release/chinese-typography.wasm
 ```
 
 正文间距规则参考了开源 Markdown 格式检查工具的实践。[Obsidian Linter 的排版规则](https://github.com/platers/obsidian-linter/blob/master/docs/rules.md) · [pangu.js 的 Markdown 使用说明](https://github.com/vinta/pangu.js)

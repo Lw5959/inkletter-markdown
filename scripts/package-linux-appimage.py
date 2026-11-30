@@ -71,8 +71,8 @@ def stage_gtk(stage, appdir, gtk, triplet):
 set -eu
 for item do
     case "$item" in
-        --appdir=*) test "${item#*=}" = "$YEYU_APPDIR" ;;
-        --library=*) printf '%s\\n' "${item#*=}" >> "$YEYU_GTK_LIBRARIES" ;;
+        --appdir=*) test "${item#*=}" = "$INKLETTER_APPDIR" ;;
+        --library=*) printf '%s\\n' "${item#*=}" >> "$INKLETTER_GTK_LIBRARIES" ;;
         *) exit 1 ;;
     esac
 done
@@ -81,7 +81,7 @@ done
     requested.touch()
     (appdir / 'usr/lib64').mkdir(exist_ok=True)
     env = os.environ | {'DEPLOY_GTK_VERSION': '3', 'LINUXDEPLOY': str(collector),
-                        'YEYU_APPDIR': str(appdir), 'YEYU_GTK_LIBRARIES': str(requested)}
+                        'INKLETTER_APPDIR': str(appdir), 'INKLETTER_GTK_LIBRARIES': str(requested)}
     subprocess.run(['bash', str(gtk), '--appdir', str(appdir)], check=True, env=env)
 
     webkit = Path('/usr/lib') / triplet / 'webkit2gtk-4.1'
@@ -91,7 +91,7 @@ done
         shutil.copy2(webkit / file, target)
 
     extra = [Path(line) for line in requested.read_text().splitlines()]
-    deploy_libraries([appdir / 'usr/bin/yeyu', *elf_files(library_dir)], extra, library_dir)
+    deploy_libraries([appdir / 'usr/bin/inkletter', *elf_files(library_dir)], extra, library_dir)
     # 沿用 Tauri 的 WebKit 资源定位方式，从挂载后的 AppDir 加载子进程及注入文件。
     for webkit_lib in library_dir.glob('libwebkit*'):
         webkit_lib.write_bytes(webkit_lib.read_bytes().replace(b'/usr', b'././'))
@@ -103,37 +103,37 @@ def package(deb, output):
         raise SystemExit('须在与 DEB 相同架构的 Debian 构建环境中生成 AppImage')
     machine, apprun_hash = ARCHITECTURES[arch]
     triplet = subprocess.check_output(['dpkg-architecture', '-qDEB_HOST_MULTIARCH'], text=True).strip()
-    cache = Path(os.environ.get('YEYU_APPIMAGE_TOOLS', Path.home() / '.cache/yeyu-appimage')).resolve()
+    cache = Path(os.environ.get('INKLETTER_APPIMAGE_TOOLS', Path.home() / '.cache/inkletter-appimage')).resolve()
     cache.mkdir(parents=True, exist_ok=True)
     gtk = verified_tool(cache, 'linuxdeploy-plugin-gtk.sh', SOURCE + 'linuxdeploy-plugin-gtk.sh', GTK_HASH)
     apprun = verified_tool(cache, 'AppRun-' + machine, APPRUN + 'AppRun-' + machine, apprun_hash)
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='yeyu-appimage-', dir=output.parent) as temp:
+    with tempfile.TemporaryDirectory(prefix='inkletter-appimage-', dir=output.parent) as temp:
         stage = Path(temp)
-        appdir = stage / 'Yeyu.AppDir'
+        appdir = stage / 'Inkletter.AppDir'
         subprocess.run(['dpkg-deb', '-x', str(deb), str(appdir)], check=True)
-        exe = appdir / 'usr/bin/yeyu'
+        exe = appdir / 'usr/bin/inkletter'
         data = exe.read_bytes()
         prefix = b'__TAURI_BUNDLE_TYPE_VAR_'
         if data.count(prefix) != 1 or prefix + b'DEB' not in data:
             raise SystemExit('DEB 中的更新类型标记无效')
         exe.write_bytes(data.replace(prefix + b'DEB', prefix + b'APP'))
         shutil.copy2(apprun, appdir / 'AppRun')
-        (appdir / 'Yeyu.desktop').symlink_to('usr/share/applications/Yeyu.desktop')
-        icon = 'usr/share/icons/hicolor/128x128/apps/yeyu.png'
+        (appdir / 'Inkletter.desktop').symlink_to('usr/share/applications/Inkletter.desktop')
+        icon = 'usr/share/icons/hicolor/128x128/apps/inkletter.png'
         if not (appdir / icon).is_file():
             raise SystemExit('DEB 缺少桌面图标')
-        (appdir / 'yeyu.png').symlink_to(icon)
-        (appdir / '.DirIcon').symlink_to('yeyu.png')
+        (appdir / 'inkletter.png').symlink_to(icon)
+        (appdir / '.DirIcon').symlink_to('inkletter.png')
         stage_gtk(stage, appdir, gtk, triplet)
         subprocess.run([sys.executable, str(Path(__file__).with_name('prepare-linux-appimage.py')), str(appdir)], check=True)
-        metadata = appdir / 'usr/share/metainfo/io.yeyu.markdown.appdata.xml'
+        metadata = appdir / 'usr/share/metainfo/io.inkletter.markdown.appdata.xml'
         subprocess.run(['appstreamcli', 'validate', '--no-net', '--pedantic', str(metadata)], check=True)
 
         # appimagetool 的 xz 默认块只有 16 KiB。较大的块让 WebKitGTK 的重复数据参与同一次压缩。
-        runtime = os.environ.get('YEYU_APPIMAGE_RUNTIME')
-        tool = os.environ.get('YEYU_APPIMAGETOOL', 'appimagetool')
+        runtime = os.environ.get('INKLETTER_APPIMAGE_RUNTIME')
+        tool = os.environ.get('INKLETTER_APPIMAGETOOL', 'appimagetool')
         arguments = ['--runtime-file', runtime] if runtime else []
         pending = stage / output.name
         # 已用 AppStream 严格离线校验元数据，打包器无需再向外站访问说明链接。

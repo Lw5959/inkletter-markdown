@@ -2,8 +2,8 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 
 const [manifestPath, modulePath] = process.argv.slice(2)
-if (!manifestPath?.endsWith('.yeyu-plugin.json') || !modulePath) {
-  throw new Error('用法：pnpm plugin:pack <清单.yeyu-plugin.json> <模块.wasm、.js 或 .mjs>')
+if (!manifestPath?.endsWith('.inkletter-plugin.json') || !modulePath) {
+  throw new Error('用法：pnpm plugin:pack <清单.inkletter-plugin.json> <模块.wasm、.js 或 .mjs>')
 }
 const { wasm, javascript, ...manifest } = JSON.parse(readFileSync(manifestPath, 'utf8'))
 const module = readFileSync(modulePath)

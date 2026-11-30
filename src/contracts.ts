@@ -127,7 +127,7 @@ export type PluginMarketPort = {
   install(source: string | null, plugin: MarketPlugin): Promise<PluginCatalog>
 }
 export type ShellAction =
-  | { type: 'new' | 'open' | 'open-folder' | 'save' | 'save-as' | 'reload' | 'print' | 'import' | 'theme-import' | 'undo' | 'redo' | 'export-again' | 'copy-markdown' | 'copy-html' | 'cut' | 'paste' | 'paste-plain' | 'reopen' }
+  | { type: 'new' | 'open' | 'open-folder' | 'close-folder' | 'save' | 'save-as' | 'reload' | 'print' | 'import' | 'theme-import' | 'undo' | 'redo' | 'export-again' | 'copy-markdown' | 'copy-html' | 'cut' | 'paste' | 'paste-plain' | 'reopen' }
   | { type: 'markdown-default' }
   | { type: 'check-update' }
   | { type: 'open-path'; path: string; line?: number }
@@ -136,6 +136,7 @@ export type ShellAction =
   | { type: 'document-width'; width: DocumentWidth }
   | { type: 'titlebar-zoom' }
   | { type: 'theme'; id: string }
+  | { type: 'theme-remove'; id: string }
   | { type: 'theme-import-typora' }
   | { type: 'typora-config-import' }
   | { type: 'export'; format: ExportFormat }
@@ -144,6 +145,8 @@ export type ShellAction =
   | { type: 'format'; format: EditorFormat }
   | { type: 'presentation'; value: Presentation }
   | { type: 'find'; query: FindQuery; operation: 'next' | 'previous' | 'replace' | 'replace-all' }
+  | { type: 'find-options'; options: Pick<FindQuery, 'matchCase' | 'wholeWord'> }
+  | { type: 'remote-images'; enabled: boolean }
   | { type: 'workspace-filter'; option: 'hidden' | 'all' | 'glob' }
   | { type: 'window-view'; operation: 'fullscreen' | 'zoom-in' | 'zoom-out' | 'zoom-default' }
   | { type: 'titlebar-material'; material: TitlebarMaterial }
@@ -194,6 +197,7 @@ export type ShellState = {
   detail: string; words: number; characters: number; line: number; column: number;
   workspace: string | null; autosave: boolean; presentation: Presentation
   animations?: boolean
+  remoteImages?: boolean
   documentWidth?: DocumentWidth
   workspaceFilter?: { hidden: boolean; all: boolean; glob: string }
 }
@@ -216,6 +220,7 @@ export interface Shell {
   setThemes(themes: Theme[], active: string, localThemes?: Theme[]): void
   importShortcutBindings(bindings: Readonly<Record<string, string>>): { applied: number; conflicts: number }
   setSidebarTab(tab: SidebarTab): void
+  setLeftOpen(open: boolean): void
   setSidebarWidths(widths: SidebarWidths): void
   setFindOptions(options: Pick<FindQuery, 'matchCase' | 'wholeWord'>): void
   getAppearance(): Appearance

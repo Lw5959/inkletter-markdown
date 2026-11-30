@@ -64,8 +64,8 @@ function formatFlowchart(svg: string) {
 
 export async function renderDiagram(kind: string, content: string) {
   const source = diagramSource(kind, content)
-  // 禁止文档注入渲染配置或在画图时加载远程资源。
-  if (!source || /^\s*---|%%\{|\b(?:click|style|classDef|linkStyle)\b|\b(?:https?|file|data|img|image):|url\s*\(|@import/im.test(source)) return null
+  // 禁止文档注入渲染配置、行首样式/点击指令或在画图时加载远程资源，避免误杀节点标签中的普通英文词。
+  if (!source || /^\s*---|%%\{|^\s*(?:click|style|classDef|linkStyle)\b|\b(?:https?|file|data|img|image):|url\s*\(|@import/im.test(source)) return null
   renderer ??= import('mermaid').then(({ default: mermaid }) => {
     mermaid.initialize({
       startOnLoad: false, securityLevel: 'strict', htmlLabels: false, suppressErrorRendering: true,
@@ -77,7 +77,7 @@ export async function renderDiagram(kind: string, content: string) {
   try {
     const mermaid = await renderer
     await mermaid.parse(source)
-    return formatFlowchart((await mermaid.render('yeyu-diagram-' + ++sequence, source)).svg)
+    return formatFlowchart((await mermaid.render('inkletter-diagram-' + ++sequence, source)).svg)
   } catch {
     return null
   }

@@ -16,7 +16,7 @@ if (giteeRepository !== undefined && (!giteeOutput || !repositoryPattern.test(gi
 if (giteeOutput && resolve(giteeOutput) === resolve(output)) throw new Error('GitHub 和 Gitee 清单需要不同的目录')
 const notes = notesFile ? await readFile(notesFile, 'utf8') : undefined
 
-const prefix = `Yeyu_${version}_`
+const prefix = `Inkletter_${version}_`
 const targets = {
   'darwin-aarch64': 'macos-arm64.app.tar.gz', 'darwin-x86_64': 'macos-x64.app.tar.gz',
   'windows-x86_64': 'windows-x64-setup.exe', 'linux-aarch64': 'linux-arm64.AppImage', 'linux-x86_64': 'linux-x64.AppImage',

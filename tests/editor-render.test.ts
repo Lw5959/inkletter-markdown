@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { renderMarkdown } from '../src/editor/render'
+import postcss from 'postcss'
+import { renderMarkdown, safeUrl } from '../src/editor/render'
 import { diagramSource } from '../src/editor/diagrams'
+import { applyFormat } from '../src/editor/formats'
 import { outlineMarkdown } from '../src/editor/outline'
+import { scopeTheme } from '../src/themes'
 import { parser } from '@lezer/markdown'
 import { markdownSyntax } from '../src/editor/syntax'
 
@@ -54,5 +57,32 @@ describe('Markdown HTML 导出', () => {
     expect(diagramSource('sequence', 'Title: 测试\nAlice->Bob: 你好')).toContain('Alice->>Bob: 你好')
     const unknown = 'unknown=>unsupported: 保留'
     expect(await renderMarkdown('```flowchart\n' + unknown + '\n```')).toContain('unknown=&gt;unsupported: 保留')
+  })
+
+  it('拒绝协议相对地址和 SVG data URI，剥离含围栏的 YAML，正确切换行内代码与主题作用域', async () => {
+    expect(safeUrl('//evil.example/x')).toBe(false)
+    expect(safeUrl('//evil.example/a.png', true)).toBe(false)
+    expect(safeUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', true)).toBe(false)
+    expect(safeUrl('data:image/png;base64,iVBORw0KGgo=', true)).toBe(true)
+
+    const html = await renderMarkdown('[相对协议](//evil.example/x) ![](//evil.example/a.png)')
+    expect(html).not.toContain('//evil.example')
+
+    const yamlWithFence = '---\nnote: "```"\n---\n# 标题一\n'
+    expect(outlineMarkdown(yamlWithFence)).toEqual([
+      { level: 1, title: '标题一', from: yamlWithFence.indexOf('# 标题一'), id: '标题一' },
+    ])
+
+    expect(applyFormat('inline-code', '`foo`', '\n').text).toBe('foo')
+    expect(applyFormat('inline-code', '`` `foo` ``', '\n').text).toBe('`foo`')
+    expect(applyFormat('inline-code', 'a`b', '\n').text).toBe('`` a`b ``')
+    expect(applyFormat('clear', '***==重点==*** H~2~O 2^3^', '\n').text).toBe('重点 H2O 23')
+
+    const scoped = scopeTheme(postcss.parse('@property --x { syntax: "*"; } @page { margin: 0; } .card { color: red; &:hover { color: blue; } }'))
+    expect(scoped).not.toContain('@property')
+    expect(scoped).not.toContain('@page')
+    expect(scoped).toContain('.document-theme .card')
+    expect(scoped).toContain('&:hover')
+    expect(scoped).not.toContain('.document-theme &:hover')
   })
 })

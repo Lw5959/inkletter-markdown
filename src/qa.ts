@@ -239,7 +239,7 @@ async function verifyThemeImport(ports: Ports, expected: string[]) {
   check(getComputedStyle(paper).backgroundColor === 'rgb(255, 255, 255)', '白纸主题的正文背景为纯白')
   choose('石墨')
   await until(() => paper.dataset.theme === 'builtin-graphite')
-  check(document.documentElement.dataset.yeyuAppearance === 'dark', '石墨主题覆盖整窗')
+  check(document.documentElement.dataset.inkletterAppearance === 'dark', '石墨主题覆盖整窗')
 
   async function importLocalThemes() {
     await ports.action({ type: 'theme-import-typora' })
@@ -409,11 +409,11 @@ async function verifyOpenCode(ports: Ports, scenario: Case) {
   button(document.querySelector('.yy-menu-popover')!, '插件市场…').click()
   const market = document.querySelector<HTMLElement>('.yy-plugin-manager')!
   button(market, '内置插件').click()
-  const offer = () => market.querySelector<HTMLButtonElement>('[data-market-plugin="yeyu.opencode"]')!
+  const offer = () => market.querySelector<HTMLButtonElement>('[data-market-plugin="inkletter.opencode"]')!
   await until(() => !!offer())
   offer().click()
   await until(() => offer()?.textContent === '已安装' && !offer().disabled)
-  const id = 'yeyu.opencode'
+  const id = 'inkletter.opencode'
   await ports.action({ type: 'plugin-enabled', id, enabled: true })
   const run = (command: string) => ports.action({ type: 'plugin-run', id, command, scope: 'document' })
   let denied = false
@@ -498,7 +498,7 @@ async function verifyWindows(ports: Ports, scenario: Case) {
     check(plugins.document.querySelector('.yy-plugin-manager') &&
       !plugins.document.querySelector('.yy-sidebar-slot, .yy-paper'), '插件窗口有完整页面和独立布局')
     button(plugins.document, '内置插件').click()
-    await until(() => !!plugins.document.querySelector('[data-market-plugin="yeyu.opencode"]'))
+    await until(() => !!plugins.document.querySelector('[data-market-plugin="inkletter.opencode"]'))
     check((await windows()).some(item => item.label.startsWith('panel-')), '原生枚举包含插件窗口')
     if (originalFrame) {
       const editor = await editorFrame()
@@ -688,7 +688,7 @@ async function verifyFull(ports: Ports, scenario: Case) {
   const motion = motionOption()
   check(motion.getAttribute('aria-checked') === 'true', '界面动画默认开启')
   motion.click()
-  await until(() => document.documentElement.dataset.yeyuMotion === 'off')
+  await until(() => document.documentElement.dataset.inkletterMotion === 'off')
   await until(() => ports.state.detail === '界面动画已关闭')
   const disabled = getComputedStyle(panel).transitionDuration
   check(disabled.split(',').every(duration => Number.parseFloat(duration) === 0), '关闭时侧栏过渡时间为零')
@@ -750,7 +750,7 @@ async function verifyFull(ports: Ports, scenario: Case) {
     themes.push({
       name: theme.name, paper: paper.backgroundColor, color: write.color, font: write.fontFamily,
       bodyFontReady,
-      appearance: document.documentElement.dataset.yeyuAppearance,
+      appearance: document.documentElement.dataset.inkletterAppearance,
       nativeTheme: await getCurrentWindow().theme().catch(() => null),
       sidebar: getComputedStyle(document.querySelector('.yy-left-panel')!).backgroundColor,
       embeddedBackground: paper.backgroundImage.includes('data:image/png;base64,'),
@@ -946,7 +946,7 @@ async function verifyFull(ports: Ports, scenario: Case) {
   ports.editor.select({ anchor: offset, head: offset + 4 })
   await ports.shareSelection()
   check(ports.protocol.view.command, '生成实际 stdio 客户端配置')
-  const service = JSON.parse(ports.protocol.view.command).mcpServers.yeyu
+  const service = JSON.parse(ports.protocol.view.command).mcpServers.inkletter
   await ports.action({ type: 'mcp-config', server: { id: 'local-qa', name: 'QA stdio', transport: 'stdio', ...service } })
   await ports.action({ type: 'mcp-connect', id: 'local-qa' })
   const local = ports.protocol.view.connections.find(item => item.server.id === 'local-qa')
@@ -1010,30 +1010,30 @@ async function verifyPluginMarket(ports: Ports, scenario: Case) {
     settings.click()
     check(panel.querySelector<HTMLInputElement>('input[type="url"]')?.value === publicMarket, '首次打开自动连接公网目录')
     settings.click()
-    for (const id of ['yeyu.heading-levels', 'yeyu.spreadsheet-tools', 'yeyu.batch-format', 'yeyu.image-organizer', 'yeyu.table-layout']) {
+    for (const id of ['inkletter.heading-levels', 'inkletter.spreadsheet-tools', 'inkletter.batch-format', 'inkletter.image-organizer', 'inkletter.table-layout']) {
       find(id)!.click()
       await until(() => find(id)?.textContent === '已安装')
       await ports.action({ type: 'plugin-remove', id })
     }
   }
   button(dialog, '内置插件').click()
-  await until(() => !!find('yeyu.heading-levels'))
+  await until(() => !!find('inkletter.heading-levels'))
   const bundledCount = panel.querySelectorAll('.yy-market-card').length
-  check(bundledCount === 10 && !!find('yeyu.opencode'), '内置市场包含 OpenCode 和九款文档插件')
+  check(bundledCount === 10 && !!find('inkletter.opencode'), '内置市场包含 OpenCode 和九款文档插件')
   query.value = '任务'
   query.dispatchEvent(new Event('input'))
-  check(panel.querySelectorAll('.yy-market-card').length === 1 && !!find('yeyu.task-list'), '按关键词搜索市场')
+  check(panel.querySelectorAll('.yy-market-card').length === 1 && !!find('inkletter.task-list'), '按关键词搜索市场')
   query.value = ''
   query.dispatchEvent(new Event('input'))
   for (const id of [
-    'yeyu.task-list', 'yeyu.trim-lines', 'yeyu.heading-levels',
-    'yeyu.spreadsheet-tools', 'yeyu.chinese-typography', 'yeyu.document-toc',
-    'yeyu.batch-format', 'yeyu.image-organizer', 'yeyu.table-layout',
+    'inkletter.task-list', 'inkletter.trim-lines', 'inkletter.heading-levels',
+    'inkletter.spreadsheet-tools', 'inkletter.chinese-typography', 'inkletter.document-toc',
+    'inkletter.batch-format', 'inkletter.image-organizer', 'inkletter.table-layout',
   ]) {
     find(id)!.click()
     await until(() => find(id)?.textContent === '已安装' && !find(id)?.disabled)
   }
-  find('yeyu.task-list')!.click()
+  find('inkletter.task-list')!.click()
   button(dialog.querySelector('.yy-plugin-body:not(.yy-plugin-market) [aria-label="任务清单"]')!, '启用').click()
   await until(() => !!button(dialog, '转为任务'))
   const original = ports.text()
@@ -1056,12 +1056,12 @@ async function verifyPluginMarket(ports: Ports, scenario: Case) {
   button(trim, '启用').click()
   await until(() => !!button(management, '清理行尾空白'))
   for (const [id, name] of [
-    ['yeyu.spreadsheet-tools', '表格转换'],
-    ['yeyu.chinese-typography', '中文排版'],
-    ['yeyu.document-toc', '文档目录'],
-    ['yeyu.batch-format', '批量格式化'],
-    ['yeyu.image-organizer', '图片整理'],
-    ['yeyu.table-layout', '表格排版'],
+    ['inkletter.spreadsheet-tools', '表格转换'],
+    ['inkletter.chinese-typography', '中文排版'],
+    ['inkletter.document-toc', '文档目录'],
+    ['inkletter.batch-format', '批量格式化'],
+    ['inkletter.image-organizer', '图片整理'],
+    ['inkletter.table-layout', '表格排版'],
   ]) {
     button(management.querySelector(`[aria-label="${name}"]`)!, '启用').click()
     await until(() => !!management.querySelector(`[data-plugin="${id}"][data-operation="run"]`))
@@ -1078,17 +1078,17 @@ async function verifyPluginMarket(ports: Ports, scenario: Case) {
   check((await native.preferences())?.pluginMarketSource === source, '保存市场源地址')
   button(market, '更新').click()
   await until(() => market.querySelector('[role="alert"]')?.textContent?.includes('校验失败') === true && !button(market, '更新')?.disabled)
-  const installedTrim = async () => (await invoke<PluginInfo[]>('plugin_list')).find(plugin => plugin.id === 'yeyu.trim-lines')
+  const installedTrim = async () => (await invoke<PluginInfo[]>('plugin_list')).find(plugin => plugin.id === 'inkletter.trim-lines')
   check((await installedTrim())?.version === '1.0.0', '校验失败保留当前插件')
   button(market, '更新').click()
   await until(() => !!button(market, '已安装'))
   const updated = await installedTrim()
   check(updated?.version === '1.0.1' && updated.enabled, '市场热更新保留启用状态')
-  await ports.action({ type: 'plugin-remove', id: 'yeyu.heading-levels' })
+  await ports.action({ type: 'plugin-remove', id: 'inkletter.heading-levels' })
   market.querySelector<HTMLButtonElement>('[aria-label="刷新市场"]')!.click()
   check(market.querySelector('[role="status"]')?.textContent?.includes('正在连接在线市场'), '正在刷新已经配置的在线市场')
   button(management, '内置插件').click()
-  const bundled = () => market.querySelector<HTMLButtonElement>('[data-market-plugin="yeyu.heading-levels"]')
+  const bundled = () => market.querySelector<HTMLButtonElement>('[data-market-plugin="inkletter.heading-levels"]')
   await until(() => bundled()?.textContent === '安装' && !bundled()?.disabled, 3_000)
   bundled()!.click()
   await until(() => bundled()?.textContent === '已安装', 3_000)
@@ -1158,7 +1158,7 @@ async function verifyPluginWorkflows(ports: Ports) {
   document.querySelector('[data-markdown-url="#安装-2"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true, ctrlKey: true }))
   check(ports.editor.getSelection().head === toc.lastIndexOf('## 安装'), '实时模式跳转到重复标题')
   await apply('移除生成的目录')
-  check(!ports.text().includes('yeyu-toc-begin') && ports.text().startsWith('# 使用手册') &&
+  check(!ports.text().includes('inkletter-toc-begin') && ports.text().startsWith('# 使用手册') &&
     ports.text().endsWith('## 安装\r\n### 测试 API\r\n## 安装\r\n'), '移除目录保留文档标题与正文')
   ports.editor.undo()
   ports.editor.undo()
@@ -1175,7 +1175,7 @@ async function verifyDocumentPlugins(ports: Ports, scenario: Case) {
   }
   await ports.openPath(scenario.gallery, 1, false)
   const gallery = ports.text()
-  const formatter = (text: string) => invoke<string>('plugin_run', { id: 'yeyu.batch-format', command: 'format_files', text })
+  const formatter = (text: string) => invoke<string>('plugin_run', { id: 'inkletter.batch-format', command: 'format_files', text })
   const before = await Promise.all(scenario.batchPaths.map(path => native.read(path)))
   await ports.openPath(before[0].path, 1, false)
   const formatting = ports.formatFiles(scenario.batchPaths, formatter)
@@ -1448,7 +1448,7 @@ export async function runNativeQa(ports: Ports) {
     else if (scenario.phase === 'writing-live') await mark('writing-live', await verifyLiveWriting(ports, scenario))
     else if (scenario.phase === 'recover') {
       check(ports.text() === scenario.recoveryText && ports.state.dirty && ports.state.mode === 'source', '强制结束后恢复内容和源码模式')
-      check((await native.preferences())?.animations === false && document.documentElement.dataset.yeyuMotion === 'off', '重启保留动画开关')
+      check((await native.preferences())?.animations === false && document.documentElement.dataset.inkletterMotion === 'off', '重启保留动画开关')
       if (scenario.activeModel) {
         const { providers, active } = ports.writing.view.settings
         check(active?.providerId === scenario.activeModel.providerId && active.model === scenario.activeModel.model &&

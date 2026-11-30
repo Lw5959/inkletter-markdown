@@ -33,6 +33,22 @@ use uuid::Uuid;
 #[derive(Default)]
 pub struct Jobs(Mutex<HashMap<String, oneshot::Sender<()>>>);
 
+#[derive(Default)]
+pub struct ConversationLock(Mutex<()>);
+
+struct JobGuard<'a> {
+    jobs: &'a Jobs,
+    id: String,
+}
+
+impl Drop for JobGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.jobs.0.lock() {
+            active.remove(&self.id);
+        }
+    }
+}
+
 impl Jobs {
     async fn run<T>(
         &self,
@@ -47,12 +63,12 @@ impl Jobs {
             }
             active.insert(id.clone(), cancel);
         }
-        let result = tokio::select! {
+        // 使用 Drop 守卫确保异步任务被中途取消时仍清理活动记录。
+        let _guard = JobGuard { jobs: self, id };
+        tokio::select! {
             result = request => result.map(Some),
             _ = stop => Ok(None)
-        };
-        self.0.lock().map_err(err)?.remove(&id);
-        result
+        }
     }
 }
 
@@ -393,10 +409,10 @@ fn stream_request(
         // 只向 Go 官方 HTTPS 地址发送不含正文的会话标识，供应商据此复用路由和缓存。
         let session = Uuid::try_parse(session_id).map_err(|_| "AI 对话编号无效，请新建对话")?;
         request = request
-            .header(USER_AGENT, concat!("yeyu/", env!("CARGO_PKG_VERSION")))
+            .header(USER_AGENT, concat!("inkletter/", env!("CARGO_PKG_VERSION")))
             .header(
                 "x-opencode-session",
-                format!("ses_yeyu_{}", session.simple()),
+                format!("ses_inkletter_{}", session.simple()),
             );
     }
     authorize(request, protocol, key)
@@ -489,12 +505,18 @@ async fn stream(
     let expect_usage = cache::requests_usage(&endpoint, settings.protocol);
     let request = model_request(http, endpoint, &settings, &messages, key, session_id)?;
     let response = stream_response(request).await?;
+    const MAX_STREAM_BYTES: usize = 16 * 1024 * 1024;
     let mut events = response.bytes_stream().eventsource();
     let mut saw_delta = false;
     let mut complete = false;
     let mut usage = None;
+    let mut received_bytes = 0usize;
     while let Some(frame) = events.next().await {
         let frame = frame.map_err(err)?;
+        received_bytes = received_bytes.saturating_add(frame.data.len());
+        if received_bytes > MAX_STREAM_BYTES {
+            return Err("模型流式输出超过 16 MiB 上限，已停止接收".into());
+        }
         if frame.data.trim() == "[DONE]" {
             complete |= settings.protocol == Protocol::Chat;
             break;
@@ -552,6 +574,7 @@ async fn stream_response(request: RequestBuilder) -> Result<reqwest::Response, S
     Ok(response)
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn ai_stream(
     id: String,
@@ -595,8 +618,10 @@ pub async fn ai_cancel(id: String, jobs: State<'_, Jobs>) -> Result<(), String> 
 pub async fn ai_conversations(
     value: Option<Value>,
     store: State<'_, Store>,
+    lock: State<'_, ConversationLock>,
 ) -> Result<Value, String> {
     const FILE: &str = "ai-conversations.json";
+    let _guard = lock.0.lock().map_err(err)?;
     if let Some(value) = value {
         if !value.is_object() {
             return Err("会话记录格式无效".into());
@@ -688,11 +713,11 @@ mod tests {
             let headers = request.headers();
             assert_eq!(
                 headers[USER_AGENT],
-                concat!("yeyu/", env!("CARGO_PKG_VERSION"))
+                concat!("inkletter/", env!("CARGO_PKG_VERSION"))
             );
             assert_eq!(
                 headers[session_header],
-                "ses_yeyu_0d19324b93a1485aa086df35839c6c77"
+                "ses_inkletter_0d19324b93a1485aa086df35839c6c77"
             );
             assert_eq!(
                 headers[session_header],
@@ -764,7 +789,7 @@ mod tests {
             io::{BufRead, BufReader, Read, Write},
             net::TcpListener,
         };
-        let bind = std::env::var("YEYU_TEST_AI_BIND").unwrap_or_else(|_| "127.0.0.1".into());
+        let bind = std::env::var("INKLETTER_TEST_AI_BIND").unwrap_or_else(|_| "127.0.0.1".into());
         let listener = TcpListener::bind((bind.as_str(), 0)).unwrap();
         let addr = listener.local_addr().unwrap();
         let root = format!("http://models.example.test:{}/team/v1", addr.port());

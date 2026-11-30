@@ -3,15 +3,15 @@ import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { platform } from 'node:os'
 
-const browserPath = process.env.YEYU_CHROME || (platform() === 'darwin'
+const browserPath = process.env.INKLETTER_CHROME || (platform() === 'darwin'
   ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   : '/usr/bin/chromium')
-if (!existsSync(browserPath)) throw new Error('请把 YEYU_CHROME 设为 Chromium 可执行文件路径')
+if (!existsSync(browserPath)) throw new Error('请把 INKLETTER_CHROME 设为 Chromium 可执行文件路径')
 
 const browser = await chromium.launch({ executablePath: browserPath, headless: true })
 try {
   const page = await browser.newPage()
-  await page.goto(process.env.YEYU_PROBE_URL || 'http://127.0.0.1:1420')
+  await page.goto(process.env.INKLETTER_PROBE_URL || 'http://127.0.0.1:1420')
   const summary = await page.evaluate(async () => {
     const { createEditor } = await import('/src/editor/index.ts')
     const shell = document.createElement('div')

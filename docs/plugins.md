@@ -17,7 +17,7 @@
 
 ## 清单
 
-从示例复制一份 `.yeyu-plugin.json` 清单，将 `id` 改成自己维护的唯一标识，命令 `id` 与模块的导出同名。发布更新时沿用插件 ID，并递增 SemVer 版本。使用 `scope` 指定菜单运行时的处理范围，`selection` 处理选区，`document` 处理全文。省略时使用选区，也可在插件管理中临时调整处理范围。
+从示例复制一份 `.inkletter-plugin.json` 清单，将 `id` 改成自己维护的唯一标识，命令 `id` 与模块的导出同名。发布更新时沿用插件 ID，并递增 SemVer 版本。使用 `scope` 指定菜单运行时的处理范围，`selection` 处理选区，`document` 处理全文。省略时使用选区，也可在插件管理中临时调整处理范围。
 
 ```json
 {
@@ -33,7 +33,7 @@
 
 ## JavaScript
 
-将上面的清单保存为 `normalize.yeyu-plugin.json`，将下方源码保存为 `normalize.mjs`。每个命令导出一个同步函数，输入和输出都是字符串。原样返回输入表示没有改动。需要提示用户时，可抛出带简洁说明的 `Error`。
+将上面的清单保存为 `normalize.inkletter-plugin.json`，将下方源码保存为 `normalize.mjs`。每个命令导出一个同步函数，输入和输出都是字符串。原样返回输入表示没有改动。需要提示用户时，可抛出带简洁说明的 `Error`。
 
 ```js
 export function normalize(text) {
@@ -42,7 +42,7 @@ export function normalize(text) {
 ```
 
 ```sh
-pnpm plugin:pack normalize.yeyu-plugin.json normalize.mjs
+pnpm plugin:pack normalize.inkletter-plugin.json normalize.mjs
 ```
 
 打包器检查 `.js` 或 `.mjs` 的语法，将 UTF-8 源码写到 `javascript` 字段。需要依赖时先用自己的构建工具产出一个独立的 ES 模块。安装时会加载模块并核对命令导出。墨笺 0.2.2 起支持此接口。每次安装校验或运行有 2 秒执行预算，JavaScript 堆最多 32 MiB。运行时提供标准语言内建对象，模块加载、DOM、Node.js、文件和网络接口均未开放。[rquickjs 源码](https://github.com/DelSkayn/rquickjs)
@@ -55,7 +55,7 @@ pnpm plugin:pack normalize.yeyu-plugin.json normalize.mjs
 rustup target add wasm32-unknown-unknown
 cargo test --locked --manifest-path examples/plugins/workflows/Cargo.toml
 cargo build --locked --release --target wasm32-unknown-unknown --manifest-path examples/plugins/workflows/Cargo.toml
-pnpm plugin:pack examples/plugins/document-toc.yeyu-plugin.json examples/plugins/workflows/target/wasm32-unknown-unknown/release/document-toc.wasm
+pnpm plugin:pack examples/plugins/document-toc.inkletter-plugin.json examples/plugins/workflows/target/wasm32-unknown-unknown/release/document-toc.wasm
 ```
 
 打包器将 `.wasm` 编码为 Base64，写到 `wasm` 字段。采用其他语言的 WebAssembly 编译器时，模块按下表导出函数。墨笺用 Wasmi 加载无导入的模块，线性内存最多 32 MiB，并限制指令数。[Wasmi 源码](https://github.com/wasmi-labs/wasmi)
@@ -79,7 +79,7 @@ pnpm plugin:pack examples/plugins/document-toc.yeyu-plugin.json examples/plugins
 
 图片名称用小写字母、数字、下划线和连字符，名称主体最多 100 个字符，文件扩展名与输入一致。同一数组内各文件名唯一。可使用摘要生成稳定的名字。文件路径和文件字节由应用读取，模块接收的图片信息是摘要与扩展名。二次运行时可复用同名、同内容的副本。包清单和用法见[图片整理](../examples/plugins/image-organizer.md)与[批量格式化](../examples/plugins/batch-format.md)。
 
-桌面版 0.2.21 提供接口 4。`mcp` 工作流把已授权工作区的 MCP 启动配置作为 JSON 字符串传入命令，形状为 `{"mcpServers":{"yeyu":{"command":"…","args":["…"]}}}`。命令返回客户端配置文本，墨笺提供复制操作。实际的文档访问和修改建议仍由 MCP 服务检查工作区授权。 [OpenCode 示例](../examples/plugins/opencode.md)
+桌面版 0.2.21 提供接口 4。`mcp` 工作流把已授权工作区的 MCP 启动配置作为 JSON 字符串传入命令，形状为 `{"mcpServers":{"inkletter":{"command":"…","args":["…"]}}}`。命令返回客户端配置文本，墨笺提供复制操作。实际的文档访问和修改建议仍由 MCP 服务检查工作区授权。 [OpenCode 示例](../examples/plugins/opencode.md)
 
 ## 试用和发布
 

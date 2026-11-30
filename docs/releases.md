@@ -6,7 +6,7 @@
 
 每次提升应用版本都在本机生成对应的安装包，并以 `v<版本号>` 发布。发布说明写明本版改动、可下载的平台和实际验收范围。
 
-墨笺沿用原应用标识、签名和 Linux、Windows 的安装标识，用户可直接从页屿升级。发布资产沿用 `Yeyu_` 文件名前缀，以匹配 0.2.26 的安装包校验。
+墨笺使用应用标识 `io.inkletter.markdown` 与 `Inkletter_` 发布资产前缀。桌面端首次启动时若新数据目录为空，会自动复制旧 `io.yeyu.markdown` 目录内容以保留配置、主题、插件和对话记录。
 
 ## 准备签名
 
@@ -27,17 +27,17 @@
 | Linux ARM64 | 在 ARM64 Debian 环境运行 `sh scripts/build-linux-local.sh -- --locked` |
 | Android ARM64 | `pnpm tauri android build --ci --apk --target aarch64` |
 
-在 macOS 上交叉构建 Windows 包时，安装 `cargo-xwin` 和 Unix 版 `makensis`，使用 `sh scripts/build-windows-cross.sh --ci -- --locked`。构建入口先编译 Windows 应用，再由 NSIS 严格编译固定版本的 Tauri 安装器模板。可用 `YEYU_NSIS_CACHE` 指定工具缓存。配置更新私钥时同时生成更新签名。Windows 系统级 Authenticode 签名使用独立的发布凭据。
+在 macOS 上交叉构建 Windows 包时，安装 `cargo-xwin` 和 Unix 版 `makensis`，使用 `sh scripts/build-windows-cross.sh --ci -- --locked`。构建入口先编译 Windows 应用，再由 NSIS 严格编译固定版本的 Tauri 安装器模板。可用 `INKLETTER_NSIS_CACHE` 指定工具缓存。配置更新私钥时同时生成更新签名。Windows 系统级 Authenticode 签名使用独立的发布凭据。
 
 使用临时签名时，macOS 的每个架构先用 `env -u APPLE_SIGNING_IDENTITY -u APPLE_CERTIFICATE pnpm tauri build --ci --target <目标> --bundles app -- --locked` 生成应用包。设置 `TAURI_SIGNING_PRIVATE_KEY_PATH` 后，运行 `node scripts/package-macos-adhoc.mjs <应用包路径> <产物目录>` 写入临时签名，并生成对应的 DMG 和签名更新归档。持有 Developer ID 且已配置公证凭据时，使用上表的 Tauri 签名构建流程。
 
 Android 构建安装 JDK、Android SDK 37、Build Tools 37.0.0、NDK 28.2.13676358 和可供 bindgen 使用的 libclang。Gradle 使用 AGP 内置 Kotlin，Java 和 Kotlin 均生成 Java 17 字节码。为 `BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android` 指定所选 NDK 的 `--sysroot`。在 `src-tauri/gen/android/app/build/outputs/apk` 找到未签名 APK，签名后用 `apksigner verify` 核对。
 
-Debian 构建需要 `appstreamcli`、`desktop-file-validate`、`gpg`、`zsyncmake`、支持 xz 的 `mksquashfs` 以及同架构的 `appimagetool`。用 `YEYU_APPIMAGETOOL` 或 `PATH` 指定 `appimagetool`。从 AppImage 提取工具时，使用其中的 `usr/bin/appimagetool` 并把系统的 `mksquashfs` 放在 `PATH` 前面。使用独立 runtime 时，用 `YEYU_APPIMAGE_RUNTIME` 指定同架构的官方文件。构建入口从 DEB 生成 AppDir，一次收集 WebKitGTK 依赖和许可证，并用 xz 打包。DEB 与 AppImage 分别含 `DEB` 和 `APP` 标记，用于应用内选择正确的更新包。
+Debian 构建需要 `appstreamcli`、`desktop-file-validate`、`gpg`、`zsyncmake`、支持 xz 的 `mksquashfs` 以及同架构的 `appimagetool`。用 `INKLETTER_APPIMAGETOOL` 或 `PATH` 指定 `appimagetool`。从 AppImage 提取工具时，使用其中的 `usr/bin/appimagetool` 并把系统的 `mksquashfs` 放在 `PATH` 前面。使用独立 runtime 时，用 `INKLETTER_APPIMAGE_RUNTIME` 指定同架构的官方文件。构建入口从 DEB 生成 AppDir，一次收集 WebKitGTK 依赖和许可证，并用 xz 打包。DEB 与 AppImage 分别含 `DEB` 和 `APP` 标记，用于应用内选择正确的更新包。
 
 ## 发布到 GitHub 和 Gitee
 
-1. 将安装包归入 `release/<版本号>/`，保留架构及扩展名。用 `node scripts/stage-desktop-release.mjs <bundle目录> <平台> <产物目录>` 整理桌面包。Android 包命名为 `Yeyu_<版本号>_android-arm64.apk`。
+1. 将安装包归入 `release/<版本号>/`，保留架构及扩展名。用 `node scripts/stage-desktop-release.mjs <bundle目录> <平台> <产物目录>` 整理桌面包。Android 包命名为 `Inkletter_<版本号>_android-arm64.apk`。
 2. 用 `node scripts/release-manifest.mjs <产物目录> v<版本号> Lw5959/inkletter-markdown <Gitee 清单目录> <发布说明.md>` 生成两套 `latest.json` 与 `SHA256SUMS`。为 0.2.26 旧仓库生成清单时，第三个参数和可选的第六个参数均使用 `Lw5959/yeyu`。清单保留 Markdown 原文，供墨笺的更新界面渲染。执行 `shasum -a 256 -c SHA256SUMS` 核对文件摘要，并用配置中的公钥核对五个桌面更新包的签名。
 3. 将源码和同一标签推到两个仓库。使用同一份 Markdown 创建两个站点的发行版，上传同一批安装包和签名，以及对应站点的清单。Gitee 的附件名须与清单中的文件名一致，单个附件须在 100 MB 以内。
 4. 用 `pnpm tauri signer sign --app-version <版本号> <Gitee 清单目录>/latest.json` 为 Gitee 清单签名。在 Gitee 的 `updates` 分支提交 `latest.json` 和 `latest.json.sig`。确认所有附件可匿名下载后，再推动这个分支，让客户端见到完整版本。

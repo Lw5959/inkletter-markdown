@@ -28,10 +28,13 @@ export function headingId(title: string, used: Set<string>) {
 }
 
 export function safeUrl(url: string, image = false) {
-  // 与 HTML 清理共享白名单。Tauri 解析出的本机图片可以使用 asset 协议。
+  // 与 HTML 清理共享白名单。Tauri 解析出的本机图片可以使用 asset 协议，拒绝协议相对地址和 SVG data URI。
   const normalized = url.replace(/[\u0000-\u0020\u007f]/g, '')
+  if (normalized.startsWith('//')) return false
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(normalized)?.[1].toLowerCase()
-  if (image && scheme === 'data') return /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+$/i.test(normalized)
+  if (image && scheme === 'data') {
+    return /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon);base64,[a-z0-9+/=]+$/i.test(normalized)
+  }
   return !scheme || (image ? ['http', 'https', 'asset', 'blob'] : ['http', 'https', 'mailto']).includes(scheme)
 }
 
@@ -173,6 +176,7 @@ export async function renderMarkdownWith(markdown: string, { resolveImage, rende
     },
     allowedSchemes: ['http', 'https', 'mailto'],
     allowedSchemesByTag: { img: ['http', 'https', 'asset', 'blob', 'data'] },
+    allowProtocolRelative: false,
     transformTags: {
       img: (tagName, attrs) => {
         const { src, ...rest } = attrs

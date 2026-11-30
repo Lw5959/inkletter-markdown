@@ -7,9 +7,9 @@ import { build, preview } from 'vite'
 
 // 在待测版本的根目录运行。--measure-only 可用于测量优化前的版本。
 const measureOnly = process.argv.includes('--measure-only')
-const chrome = process.env.YEYU_CHROME || (process.platform === 'darwin'
+const chrome = process.env.INKLETTER_CHROME || (process.platform === 'darwin'
   ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/chromium')
-const outDir = await mkdtemp(join(tmpdir(), 'yeyu-export-browser-'))
+const outDir = await mkdtemp(join(tmpdir(), 'inkletter-export-browser-'))
 let server
 let browser
 try {

@@ -2,9 +2,9 @@
 Type=Application
 Name=墨笺
 Comment=Markdown 编辑器
-Exec=yeyu %F
-Icon=yeyu
-StartupWMClass=yeyu
+Exec=inkletter %F
+Icon=inkletter
+StartupWMClass=inkletter
 Terminal=false
 Categories=Office;
 MimeType=text/markdown;

@@ -1,6 +1,6 @@
 import type { PluginInfo, PluginMarketPort, ShellAction, ShellActions } from '../contracts'
 import { bindContextMenu, buttonCommand, copyCommand } from './context-menu'
-import { el, selectWithIcon } from './helpers'
+import { el, isDomElement, selectWithIcon } from './helpers'
 import type { createPages } from './pages'
 import { createPluginMarket, type MarketChannel } from './plugin-market'
 
@@ -101,7 +101,7 @@ export class PluginManager {
     }
     install.addEventListener('click', () => { void run({ type: 'plugin-install' }) })
     list.addEventListener('click', event => {
-      if (!(event.target instanceof HTMLElement)) return
+      if (!isDomElement(event.target)) return
       const pluginButton = event.target.closest<HTMLButtonElement>('button[data-plugin]')
       if (!pluginButton) return
       const id = pluginButton.dataset.plugin!

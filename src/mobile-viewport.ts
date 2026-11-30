@@ -38,7 +38,7 @@ export function installMobileViewport(paper: HTMLElement) {
     resize()
   }
 
-  window.addEventListener('yeyu:insets', event => setInsets((event as CustomEvent<Insets>).detail))
+  window.addEventListener('inkletter:insets', event => setInsets((event as CustomEvent<Insets>).detail))
   window.addEventListener('resize', resize)
   viewport?.addEventListener('resize', resize)
   paper.addEventListener('focusin', resize)

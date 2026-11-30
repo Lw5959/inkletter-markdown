@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-program=${1:-/usr/bin/yeyu}
-stage=$(mktemp -d -t yeyu-linux-smoke.XXXXXX)
+program=${1:-/usr/bin/inkletter}
+stage=$(mktemp -d -t inkletter-linux-smoke.XXXXXX)
 printf '\357\273\277# Linux desktop\r\n\r\n' > "$stage/note.md"
 export XDG_DATA_HOME="$stage/data" XDG_CONFIG_HOME="$stage/config" XDG_CACHE_HOME="$stage/cache"
 export XDG_RUNTIME_DIR="$stage/run"
@@ -18,7 +18,7 @@ dbus-run-session -- xvfb-run -a -s '-screen 0 1280x900x24' sh -eu -c '
   window=
   for attempt in 1 2 3 4 5 6 7 8 9 10; do
     window=$(xdotool search --onlyvisible --pid "$app" | tail -1)
-    if [ -n "$window" ] && test -f "$XDG_DATA_HOME/io.yeyu.markdown/settings.json"; then break; fi
+    if [ -n "$window" ] && test -f "$XDG_DATA_HOME/io.inkletter.markdown/settings.json"; then break; fi
     sleep 1
   done
   if [ -z "$window" ]; then cat "$stage/app.log"; exit 1; fi

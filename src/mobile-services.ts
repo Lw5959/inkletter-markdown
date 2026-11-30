@@ -90,14 +90,21 @@ export function createMobileServices(options: Options) {
       pages.push(label, service, () => ai?.closePickers())
       ai.setView(writing.view)
       if (!writingLoaded) {
-        await writing.load()
-        writingLoaded = true
+        try {
+          await writing.load()
+          writingLoaded = true
+        } catch (error) {
+          detail.textContent = reason(error)
+          detail.hidden = false
+        }
       }
     } else if (page === 'mcp') {
       mcp ??= new McpPanel({ dispatch: action => { void dispatch(action) }, remoteOnly: true })
       body.replaceChildren(mcp.element)
       pages.push(label, service)
       mcp.setView(protocol.view)
+      // 进入 MCP 页面时核对已连接会话状态，防止远端断连后 UI 永久滞留“已连接”。
+      void protocol.check().catch(() => {})
     } else {
       const status = el('p', { className: 'yy-mobile-page-message', text: '正在读取插件…', attrs: { role: 'status' } })
       pages.push(label, status)
@@ -130,11 +137,15 @@ export function createMobileServices(options: Options) {
     switch (action.type) {
       case 'ai-provider-save': case 'ai-provider-remove': case 'ai-model-select':
         await writing.configure(action); break
-      case 'ai-prompts':
-        settings.aiPrompts = normalizePrompts(action.prompts)
-        await options.persist()
-        writing.setPrompts(settings.aiPrompts)
+      case 'ai-prompts': {
+        const previous = settings.aiPrompts
+        const next = normalizePrompts(action.prompts)
+        settings.aiPrompts = next
+        try { await options.persist() }
+        catch (error) { settings.aiPrompts = previous; throw error }
+        writing.setPrompts(next)
         break
+      }
       case 'ai-skill-import': case 'ai-skill-remove': {
         const previous = settings.aiSkills ?? []
         if (action.type === 'ai-skill-import') {
@@ -175,8 +186,9 @@ export function createMobileServices(options: Options) {
       case 'ai-model-detect': await writing.detectActiveModel(); break
       case 'ai-attach': {
         const chat = writing.view.conversations?.active
+        // 传入 `*/*` 放开 Android 文件选择器的 MIME 限制，支持挑选图片、PDF 与 Office 附件。
         const files = action.images ? await clipboardImages(action.images)
-          : await readAttachments('android_ai_attachment', await invoke<string[]>('android_pick_many'))
+          : await readAttachments('android_ai_attachment', await invoke<string[]>('android_pick_many', { mime: '*/*' }))
         await writing.addAttachments(files, chat)
         break
       }
@@ -202,11 +214,22 @@ export function createMobileServices(options: Options) {
         const { id, revision } = editable()
         const target = relocate(item.binding, id, revision, editor.getMarkdown())
         if (!target) throw new Error('原文已经变化，请基于当前内容重新生成')
-        editor.replace(target.from, target.to, chooseHunks(item.view.parts, action.hunks))
-        writing.review(null)
-        if (writing.view.context && writing.view.context.scope !== 'files') writing.clearContext()
-        pages.closeAll()
-        notify('建议已应用，可撤销')
+        const applied = chooseHunks(item.view.parts, action.hunks)
+        const full = item.view.parts.filter(part => part.kind !== 'remove').map(part => part.text).join('')
+        editor.replace(target.from, target.to, applied)
+        const nextState = options.state()
+        const remaining = action.hunks.length < item.view.hunks
+          ? suggestion(item.view.source, item.view.title, bind(nextState.id, nextState.revision, editor.getMarkdown(), { from: target.from, to: target.from + applied.length }), full, item.mcpId)
+          : null
+        if (remaining?.view.hunks) {
+          writing.review(remaining)
+          notify(`已应用所选段落，剩余 ${remaining.view.hunks} 处待审阅`)
+        } else {
+          writing.review(null)
+          if (writing.view.context && writing.view.context.scope !== 'files') writing.clearContext()
+          pages.closeAll()
+          notify('建议已应用，可撤销')
+        }
         break
       }
       case 'suggestion-dismiss': if (writing.pending?.view.id === action.id) writing.review(null); break
@@ -218,19 +241,25 @@ export function createMobileServices(options: Options) {
       case 'plugin-enabled': setPlugins(await invoke<PluginInfo[]>('plugin_set_enabled', { id: action.id, enabled: action.enabled })); break
       case 'plugin-remove': setPlugins(await invoke<PluginInfo[]>('plugin_remove', { id: action.id })); break
       case 'plugin-run': await runPlugin(action); break
-      case 'mcp-config':
+      case 'mcp-config': {
         if (action.server.transport !== 'http') throw new Error('请使用 Streamable HTTP 地址')
         if (settings.mcp?.some(server => server.id === action.server.id)) await protocol.disconnect(action.server.id)
+        const previous = settings.mcp
         settings.mcp = [...(settings.mcp ?? []).filter(server => server.id !== action.server.id), action.server]
+        try { await options.persist() }
+        catch (error) { settings.mcp = previous; throw error }
         protocol.configure(settings.mcp)
-        await options.persist()
         break
-      case 'mcp-remove':
+      }
+      case 'mcp-remove': {
         await protocol.disconnect(action.id)
+        const previous = settings.mcp
         settings.mcp = settings.mcp?.filter(server => server.id !== action.id)
+        try { await options.persist() }
+        catch (error) { settings.mcp = previous; throw error }
         protocol.configure(settings.mcp ?? [])
-        await options.persist()
         break
+      }
       case 'mcp-connect': await protocol.connect(action.id); break
       case 'mcp-disconnect': await protocol.disconnect(action.id); break
       case 'mcp-call': await protocol.call(action.id, action.item, action.args); break
@@ -261,6 +290,7 @@ export function createMobileServices(options: Options) {
   }
 
   async function formatFiles(run: (text: string) => Promise<string>) {
+    const markdownExtensions = new Set(['md', 'markdown', 'mdown', 'mkd', 'mkdn', 'mdwn', 'mdtxt', 'mdtext', 'text', 'txt', 'rmd', 'qmd', 'mdx'])
     const uris = await invoke<string[]>('android_pick_many')
     if (!uris.length) return
     const changes: (Snapshot & { path: string; replacement: string })[] = []
@@ -268,7 +298,8 @@ export function createMobileServices(options: Options) {
     for (const uri of uris) {
       try {
         const file = await options.read(uri)
-        if (uri === options.state().uri || !file.writable) { issues.push(file.name); continue }
+        const ext = file.name.split('.').at(-1)?.toLowerCase() ?? ''
+        if (!markdownExtensions.has(ext) || uri === options.state().uri || !file.writable) { issues.push(file.name); continue }
         const replacement = await run(file.text)
         if (replacement !== file.text) changes.push({ ...file, path: uri, replacement })
       } catch (error) { issues.push(reason(error)) }

@@ -38,7 +38,7 @@ fn visit_link(url: String, app: tauri::AppHandle) -> Result<(), String> {
         return Err("不支持此链接协议".into());
     }
     app.opener()
-        .open_url(&url, None::<&str>)
+        .open_url(parsed.as_str(), None::<&str>)
         .map_err(store::err)
 }
 
@@ -57,7 +57,7 @@ fn main() {
         }
         let result = match (root, data) {
             (Some(root), Some(data)) => tauri::async_runtime::block_on(mcp::serve(root, data)),
-            _ => Err("用法：yeyu --mcp --workspace <目录> --state-dir <应用数据目录>".into()),
+            _ => Err("用法：inkletter --mcp --workspace <目录> --state-dir <应用数据目录>".into()),
         };
         if let Err(error) = result {
             eprintln!("{error}");
@@ -94,29 +94,30 @@ fn main() {
     let builder = builder
         .menu(native_menu::build)
         .on_menu_event(native_menu::handle_event);
+    let http = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(12))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("HTTP 客户端初始化失败");
     let app = builder
         .manage(files::SaveLock::default())
         .manage(themes::ThemeImports::default())
         .manage(ai::Jobs::default())
+        .manage(ai::ConversationLock::default())
         .manage(ai::config::Models::default())
-        .manage(mcp::Sessions::default())
+        .manage(mcp::Sessions::new(http.clone()))
         .manage(plugins::Plugins::default())
         .manage(plugins::market::Market::default())
         .manage(windows::Windows::default())
         .manage(settings::SettingsLock::default())
-        .manage(
-            reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(12))
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .expect("HTTP 客户端初始化失败"),
-        )
+        .manage(http)
         .setup(move |app| {
             let data = app.path().app_data_dir()?;
             #[cfg(feature = "qa")]
             let data = qa::directory()
                 .map(|folder| folder.join("app-data"))
                 .unwrap_or(data);
+            store::migrate_legacy_dir(&data);
             app.manage(store::Store(data.clone()));
             windows::startup(app.handle(), &data, launch).map_err(std::io::Error::other)?;
             Ok(())
@@ -183,6 +184,7 @@ fn main() {
             themes::theme_read,
             themes::theme_finish,
             themes::theme_abort,
+            themes::theme_remove,
             themes::theme_list,
             themes::typora_theme_paths,
             typora::typora_profiles,

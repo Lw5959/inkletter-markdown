@@ -5,7 +5,7 @@
   --yy-motion-ease: cubic-bezier(.22, .8, .25, 1);
 }
 
-:root[data-yeyu-motion="off"] {
+:root[data-inkletter-motion="off"] {
   --yy-motion-disabled: none;
 }
 
@@ -75,7 +75,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-yeyu-motion="off"]) :where(.yy-chrome, .app-dialog)
+  :root:not([data-inkletter-motion="off"]) :where(.yy-chrome, .app-dialog)
   :is(button, a[href], [role="option"], summary):active:not(:disabled, [aria-disabled="true"]) {
     scale: .97;
   }
