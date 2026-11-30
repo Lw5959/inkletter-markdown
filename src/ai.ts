@@ -233,8 +233,7 @@ export class Writing {
     if (!model) throw new Error('请先选择模型再添加附件')
     const existing = this.view.attachments ?? []
     const combined = [...existing, ...files]
-    const transportSize = combined.reduce((size, file) => size + (file.kind === 'binary' ? file.data.length : file.text.length * 2), 0)
-    if (combined.length > maxAttachments || transportSize > 12 * 1024 * 1024) throw new Error('附件过多或过大，请先移除部分附件')
+    if (combined.length > maxAttachments) throw new Error('附件过多，请先移除部分附件')
     if (files.some(file => file.kind === 'binary' && file.mediaType.startsWith('image/')) && modelImageInput(model.options) === undefined) {
       const { selection } = model
       await this.detectActiveModel().catch(() => {})

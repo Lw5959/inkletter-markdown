@@ -9,9 +9,6 @@ use std::io::Read;
 #[cfg(not(target_os = "android"))]
 use std::{fs::File, path::PathBuf};
 
-const MAX_BINARY: usize = 3 * 1024 * 1024;
-const MAX_TEXT: usize = 512 * 1024;
-
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InputFile {
@@ -27,15 +24,9 @@ pub enum Attachment {
     Binary(InputFile),
 }
 
-pub(crate) fn read(name: String, reader: impl Read) -> Result<Attachment, String> {
+pub(crate) fn read(name: String, mut reader: impl Read) -> Result<Attachment, String> {
     let mut bytes = Vec::new();
-    reader
-        .take(MAX_BINARY as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(err)?;
-    if bytes.len() > MAX_BINARY {
-        return Err(format!("「{name}」超过单个附件 3 MiB 的上限"));
-    }
+    reader.read_to_end(&mut bytes).map_err(err)?;
     let media_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
     } else if bytes.starts_with(b"\xff\xd8\xff") {
@@ -73,9 +64,6 @@ pub(crate) fn read(name: String, reader: impl Read) -> Result<Attachment, String
             media_type: media_type.into(),
             data: STANDARD.encode(bytes),
         }));
-    }
-    if bytes.len() > MAX_TEXT {
-        return Err(format!("「{name}」超过单个文本附件 512 KiB 的上限"));
     }
     let text = decode(bytes)
         .ok()
@@ -132,18 +120,15 @@ impl InputFile {
 }
 
 pub(super) fn validate(messages: &[Message], target: &Target) -> Result<(), String> {
-    let mut bytes = 0;
     let mut count = 0;
     for message in messages {
         for file in &message.files {
             if message.role != "user" || file.name.trim().is_empty() || file.data.is_empty() {
                 return Err("附件需要随用户消息发送".into());
             }
-            bytes += file.data.len();
             count += 1;
-            if count > 8 || bytes > 12 * 1024 * 1024 || file.data.len() > MAX_BINARY.div_ceil(3) * 4
-            {
-                return Err("附件过多或过大，请移除部分附件".into());
+            if count > 8 {
+                return Err("附件过多，请移除部分附件".into());
             }
             match file.media_type.as_str() {
                 "image/png" | "image/jpeg" | "image/gif" | "image/webp" => {
@@ -237,5 +222,43 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn allows_large_text_and_binary_attachments_without_size_limit() {
+        let large_text = "a".repeat(1024 * 1024);
+        let Attachment::Text { text, .. } = read("长文本.txt".into(), large_text.as_bytes()).unwrap()
+        else {
+            panic!("应作为文本附件读取");
+        };
+        assert_eq!(text.len(), large_text.len());
+
+        let mut large_png = b"\x89PNG\r\n\x1a\n".to_vec();
+        large_png.resize(4 * 1024 * 1024, 1);
+        let Attachment::Binary(file) = read("大图.png".into(), large_png.as_slice()).unwrap() else {
+            panic!("应作为二进制附件读取");
+        };
+        let target = Target {
+            input_modalities: Some(vec!["image/png".into()]),
+            ..Default::default()
+        };
+        let make_file = |index: usize| InputFile {
+            name: format!("大图-{index}.png"),
+            media_type: file.media_type.clone(),
+            data: file.data.clone(),
+        };
+        let messages = [Message {
+            role: "user".into(),
+            text: "读大图".into(),
+            files: (0..4).map(make_file).collect(),
+        }];
+        assert!(validate(&messages, &target).is_ok());
+
+        let too_many = [Message {
+            role: "user".into(),
+            text: "读太多图".into(),
+            files: (0..9).map(make_file).collect(),
+        }];
+        assert!(validate(&too_many, &target).is_err());
     }
 }

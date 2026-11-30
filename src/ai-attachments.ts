@@ -4,7 +4,6 @@ import { invoke } from './native'
 
 export type ReadAttachment = Omit<Extract<AiAttachment, { kind: 'text' }>, 'id'> | Omit<Extract<AiAttachment, { kind: 'binary' }>, 'id'>
 export const maxAttachments = 8
-const maxImageBytes = 3 * 1024 * 1024
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
 
 export function imageError(options?: AiModelOptions, mediaType?: string) {
@@ -39,7 +38,7 @@ export async function clipboardImages(images: File[]): Promise<ReadAttachment[]>
   if (images.length > maxAttachments) throw new Error('一次最多粘贴 8 张图片')
   return Promise.all(images.map(async (file): Promise<ReadAttachment> => {
     if (!imageTypes.includes(file.type)) throw new Error('请选择 PNG、JPEG、WebP 或 GIF 图片')
-    if (!file.size || file.size > maxImageBytes) throw new Error('单张图片须小于或等于 3 MiB')
+    if (!file.size) throw new Error('无法读取空的剪贴板图片')
     const data = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader()
       reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
