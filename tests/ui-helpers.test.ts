@@ -69,6 +69,21 @@ describe('快捷键与本地配置', () => {
     expect(registry.match(boldMac, false, true)?.id).toBe('format.bold')
   })
 
+  it('分别使用 macOS 和 Windows/Linux 的表格和列表键位，表内键位可自定义', () => {
+    const mac = new ShortcutRegistry(null, true)
+    const windows = new ShortcutRegistry(createMemoryStorage(), false)
+    expect(mac.get('format.table')).toBe('Mod+Alt+T')
+    expect(windows.get('format.table')).toBe('Mod+T')
+    const ctrl = { ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }
+    expect(windows.match({ ...ctrl, key: '{', code: 'BracketLeft', shiftKey: true }, false)?.id).toBe('format.orderedList')
+    const enter = { ...ctrl, key: 'Enter' }
+    expect(windows.match(enter, false)).toBeNull()
+    expect(windows.match(enter, false, false, true)?.id).toBe('table.row-below')
+    windows.set('table.row-below', 'Mod+Alt+J')
+    expect(windows.match(enter, false, false, true)).toBeNull()
+    expect(windows.match({ ...ctrl, altKey: true, key: 'j' }, false, false, true)?.id).toBe('table.row-below')
+  })
+
   it('支持录制、冲突检测与 localStorage 持久化恢复', () => {
     const storage = createMemoryStorage()
     const registry = new ShortcutRegistry(storage)

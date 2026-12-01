@@ -63,7 +63,41 @@
   outline: 1px solid var(--doc-accent);
   outline-offset: -1px;
 }
+:where(.document-theme #write) :where(.live-cell-editor, .live-table-preview :is(td, th):empty) { min-inline-size: 2ch; }
 :where(.document-theme #write) :where(.live-cell-editor .cm-content) { min-height: 1em; }
+/* 表格右侧预留按钮宽度，悬停时不会改变单元格布局或遮住表头。 */
+:where(.document-theme #write) .live-table-frame {
+  display: flow-root;
+  position: relative;
+  width: fit-content;
+  padding-inline-end: 30px;
+}
+:where(.document-theme #write) .live-table-actions {
+  position: absolute;
+  inset-block-start: .65em;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--doc-rule);
+  border-radius: 6px;
+  background: var(--doc-surface);
+  color: var(--doc-ink);
+  font: 18px/1 var(--doc-font);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+}
+:where(.document-theme #write) :is(.live-table-frame:hover .live-table-actions, .live-table-actions:focus-visible, .live-table-actions[aria-expanded="true"]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+:where(.document-theme #write) .live-table-frame:has(.live-table-actions[aria-expanded="true"]) > table {
+  outline: 1px solid var(--doc-accent);
+  outline-offset: -1px;
+}
 /* 元数据主题可以用负边距把底色延伸到文档页边，滚动容器会裁掉靠近顶部的文字。 */
 :where(.document-theme #write) :where(.live-metadata-preview) { overflow: visible; }
 :where(.document-theme #write) :where(.live-metadata-preview > pre) { overflow-x: auto; }

@@ -8,6 +8,7 @@ import { renderMarkdown, safeUrl } from './render'
 import { frontMatter } from './front-matter'
 import { LiveBlock } from './live-block'
 import { cellEdit, editingTable, LiveTable, refreshTable } from './live-table'
+import { tablePreviewLimit } from './table'
 
 const marks: Record<string, string> = {
   StrongEmphasis: 'strong', Emphasis: 'em', Strikethrough: 'del', InlineCode: 'code',
@@ -20,7 +21,7 @@ const blocks: Record<string, string> = {
   Blockquote: 'quote', Table: 'table', FencedCode: 'fence', CodeBlock: 'fence',
 }
 const previewLimits: Record<string, number> = {
-  Table: 128_000, FencedCode: 32_000, CodeBlock: 32_000, Blockquote: 32_000, HorizontalRule: 8192,
+  Table: tablePreviewLimit, FencedCode: 32_000, CodeBlock: 32_000, Blockquote: 32_000, HorizontalRule: 8192,
 }
 type PreviewKind = 'inline' | 'block' | 'metadata' | 'image' | 'link' | 'diagram'
 type MarkdownTree = ReturnType<typeof syntaxTree>
@@ -392,7 +393,7 @@ function visibleBlocks(view: EditorView, options: EditorOptions, cellInline: Ext
   })
 }
 
-function blockProjection(options: EditorOptions, cellInline: Extension) {
+function blockProjection(refresh: (view: EditorView) => void) {
   return ViewPlugin.fromClass(class {
     private frame = 0
     constructor(private view: EditorView) { this.schedule() }
@@ -408,12 +409,7 @@ function blockProjection(options: EditorOptions, cellInline: Extension) {
       const view = this.view
       this.frame = view.dom.ownerDocument.defaultView!.requestAnimationFrame(() => {
         this.frame = 0
-        if (view.composing) return
-        const before = view.state.field(blockPreviews)
-        const next = visibleBlocks(view, options, cellInline)
-        if (!RangeSet.eq([before], [next])) {
-          view.dispatch({ effects: replaceBlocks.of(next), annotations: Transaction.addToHistory.of(false) })
-        }
+        refresh(view)
       })
     }
 
@@ -666,8 +662,17 @@ function inlineDecoration(options: EditorOptions, outline?: () => OutlineEntry[]
 }
 
 export function liveDecoration(options: EditorOptions, outline: () => OutlineEntry[], jump: (from: number) => void) {
-  return [
-    blockPreviews, blockProjection(options, inlineDecoration(options)), inlineDecoration(options, outline, jump),
+  const cellInline = inlineDecoration(options)
+  function refreshBlocks(view: EditorView) {
+    if (view.composing) return
+    const before = view.state.field(blockPreviews)
+    const next = visibleBlocks(view, options, cellInline)
+    if (!RangeSet.eq([before], [next])) {
+      view.dispatch({ effects: replaceBlocks.of(next), annotations: Transaction.addToHistory.of(false) })
+    }
+  }
+  const extensions = [
+    blockPreviews, blockProjection(refreshBlocks), inlineDecoration(options, outline, jump),
     EditorView.inputHandler.of((view, from, to, text, insert) => {
       if (from !== to || !text || !view.state.selection.main.empty) return false
       const point = liveInsertionPoint(view, from)
@@ -682,4 +687,5 @@ export function liveDecoration(options: EditorOptions, outline: () => OutlineEnt
       return true
     }),
   ]
+  return { extensions, refreshBlocks }
 }

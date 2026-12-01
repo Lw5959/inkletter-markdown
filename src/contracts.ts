@@ -4,8 +4,17 @@ export type Selection = { anchor: number; head: number }
 export type OutlineEntry = { level: number; title: string; from: number; id?: string }
 export type Presentation = { focus: boolean; typewriter: boolean; spellcheck: boolean; readonly?: boolean }
 export type EditorFormat = 'bold' | 'italic' | 'strike' | 'underline' | 'highlight' | 'subscript' | 'superscript' | 'inline-code' | 'link' | 'image'
-  | 'heading-1' | 'heading-2' | 'heading-3' | 'quote' | 'bullet-list' | 'ordered-list'
+  | 'paragraph' | 'heading-1' | 'heading-2' | 'heading-3' | 'heading-4' | 'heading-5' | 'heading-6' | 'quote' | 'bullet-list' | 'ordered-list'
   | 'task' | 'table' | 'code-block' | 'math' | 'mermaid' | 'rule' | 'toc' | 'footnote' | 'clear'
+export type TableOperation = 'row-above' | 'row-below' | 'column-before' | 'column-after'
+  | 'row-up' | 'row-down' | 'column-left' | 'column-right' | 'delete-row' | 'delete-column' | 'format' | 'delete'
+export type TableContext = {
+  markdown: string
+  lastCell: boolean
+  select(): void
+  canRun(operation: TableOperation): boolean
+  run(operation: TableOperation, firstColumn?: boolean): boolean
+}
 export type RenderOptions = { resolveImage?: (url: string) => string | Promise<string> }
 export type EditorOptions = {
   onChange: () => void
@@ -27,6 +36,7 @@ export interface Editor {
   getMarkdown(): string
   getSelection(): Selection
   contextAt(target: Element, point?: { x: number; y: number }): EditorContext | null
+  tableAt(target: Element): TableContext | null
   select(selection: Selection, scroll?: boolean): void
   replace(from: number, to: number, markdown: string): void
   pasteText(from: number, to: number, markdown: string): void
@@ -209,6 +219,7 @@ export type ShellActions = {
   listAiModels?: (request: AiModelDiscovery) => Promise<AiDiscoveredModel[]>
   pluginMarket?: PluginMarketPort
   onWindowAppearance?: (appearance: Appearance | null) => void
+  onWindowBackground?: (color: [number, number, number]) => void
   macTitlebar?: boolean
 }
 export interface Shell {

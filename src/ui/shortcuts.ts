@@ -1,4 +1,26 @@
-export type ShortcutCategory = '文件' | '导航与检索' | '视图与侧栏' | '格式与编辑' | '设置'
+import type { TableOperation } from '../contracts'
+
+export type ShortcutCategory = '文件' | '导航与检索' | '视图与侧栏' | '格式与编辑' | '表格' | '设置'
+
+export const TABLE_COMMANDS = [
+  { operation: 'row-above', label: '上方插入行' },
+  { operation: 'row-below', label: '下方插入行', defaultCombo: 'Mod+Enter' },
+  { operation: 'column-before', label: '左侧插入列' },
+  { operation: 'column-after', label: '右侧插入列' },
+  null,
+  { operation: 'row-up', label: '上移该行', defaultCombo: 'Alt+ArrowUp' },
+  { operation: 'row-down', label: '下移该行', defaultCombo: 'Alt+ArrowDown' },
+  { operation: 'column-left', label: '左移该列', defaultCombo: 'Alt+ArrowLeft' },
+  { operation: 'column-right', label: '右移该列', defaultCombo: 'Alt+ArrowRight' },
+  null,
+  { operation: 'delete-row', label: '删除行', defaultCombo: 'Mod+Shift+Backspace' },
+  { operation: 'delete-column', label: '删除列' },
+  null,
+  { operation: 'copy', label: '复制表格' },
+  { operation: 'format', label: '格式化表格源码' },
+  null,
+  { operation: 'delete', label: '删除表格' },
+] satisfies readonly ({ operation: TableOperation | 'copy'; label: string; defaultCombo?: string } | null)[]
 
 export type ShortcutCommandId =
   | 'file.new'
@@ -26,12 +48,23 @@ export type ShortcutCommandId =
   | 'format.strike'
   | 'format.inlineCode'
   | 'format.link'
+  | 'format.image'
+  | 'format.paragraph'
   | 'format.heading1'
   | 'format.heading2'
   | 'format.heading3'
+  | 'format.heading4'
+  | 'format.heading5'
+  | 'format.heading6'
+  | 'format.orderedList'
+  | 'format.bulletList'
+  | 'format.table'
+  | 'format.clear'
   | 'format.quote'
   | 'format.codeBlock'
   | 'edit.pastePlain'
+  | 'edit.copyMarkdown'
+  | `table.${TableOperation | 'copy'}`
   | 'settings.shortcuts'
 
 export interface ShortcutDefinition {
@@ -39,6 +72,7 @@ export interface ShortcutDefinition {
   label: string
   category: ShortcutCategory
   defaultCombo: string
+  macDefaultCombo?: string
   /** If true, only fires when focus is not inside a shell form field (input/textarea/select). */
   editorOnly?: boolean
 }
@@ -74,12 +108,26 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
   { id: 'format.strike', label: '删除线', category: '格式与编辑', defaultCombo: 'Mod+Shift+X', editorOnly: true },
   { id: 'format.inlineCode', label: '行内代码', category: '格式与编辑', defaultCombo: 'Mod+E', editorOnly: true },
   { id: 'format.link', label: '插入链接', category: '格式与编辑', defaultCombo: 'Mod+K', editorOnly: true },
+  { id: 'format.image', label: '插入图片语法', category: '格式与编辑', defaultCombo: 'Mod+Shift+I', macDefaultCombo: 'Mod+Ctrl+I', editorOnly: true },
+  { id: 'format.paragraph', label: '普通段落', category: '格式与编辑', defaultCombo: 'Mod+0', editorOnly: true },
   { id: 'format.heading1', label: '一级标题', category: '格式与编辑', defaultCombo: 'Mod+1', editorOnly: true },
   { id: 'format.heading2', label: '二级标题', category: '格式与编辑', defaultCombo: 'Mod+2', editorOnly: true },
   { id: 'format.heading3', label: '三级标题', category: '格式与编辑', defaultCombo: 'Mod+3', editorOnly: true },
+  { id: 'format.heading4', label: '四级标题', category: '格式与编辑', defaultCombo: 'Mod+4', editorOnly: true },
+  { id: 'format.heading5', label: '五级标题', category: '格式与编辑', defaultCombo: 'Mod+5', editorOnly: true },
+  { id: 'format.heading6', label: '六级标题', category: '格式与编辑', defaultCombo: 'Mod+6', editorOnly: true },
+  { id: 'format.orderedList', label: '有序列表', category: '格式与编辑', defaultCombo: 'Mod+Shift+[', macDefaultCombo: 'Mod+Alt+O', editorOnly: true },
+  { id: 'format.bulletList', label: '无序列表', category: '格式与编辑', defaultCombo: 'Mod+Shift+]', macDefaultCombo: 'Mod+Alt+U', editorOnly: true },
+  { id: 'format.table', label: '插入表格', category: '格式与编辑', defaultCombo: 'Mod+T', macDefaultCombo: 'Mod+Alt+T', editorOnly: true },
+  { id: 'format.clear', label: '清除格式', category: '格式与编辑', defaultCombo: 'Mod+\\', editorOnly: true },
   { id: 'format.quote', label: '引用块', category: '格式与编辑', defaultCombo: 'Mod+Shift+Q', editorOnly: true },
   { id: 'format.codeBlock', label: '代码块', category: '格式与编辑', defaultCombo: 'Mod+Alt+C', editorOnly: true },
   { id: 'edit.pastePlain', label: '粘贴为纯文本', category: '格式与编辑', defaultCombo: 'Mod+Shift+V', editorOnly: true },
+  { id: 'edit.copyMarkdown', label: '复制为 Markdown', category: '格式与编辑', defaultCombo: 'Mod+Shift+C', editorOnly: true },
+
+  ...TABLE_COMMANDS.flatMap((command): ShortcutDefinition[] => command ? [{
+    id: `table.${command.operation}`, label: command.label, category: '表格', defaultCombo: command.defaultCombo ?? '',
+  }] : []),
 
   { id: 'settings.shortcuts', label: '快捷键设置', category: '设置', defaultCombo: 'Mod+,' },
 ]
@@ -190,6 +238,8 @@ function keyFromEvent(event: KeyEventLike): string {
     if (event.code === 'Comma') return ','
     if (event.code === 'Period') return '.'
     if (event.code === 'Backslash') return '\\'
+    if (event.code === 'BracketLeft') return '['
+    if (event.code === 'BracketRight') return ']'
   }
   return normalizeKeyName(event.key)
 }
@@ -238,20 +288,22 @@ export function matchCombo(event: KeyEventLike, combo: string, isMac = detectMac
 export function formatComboLabel(combo: string, isMac = detectMac()): string {
   const parsed = parseCombo(combo)
   if (!parsed) return ''
+  const keys: Record<string, string> = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' }
+  const key = keys[parsed.key] ?? parsed.key
   const parts: string[] = []
   if (isMac) {
     if (parsed.ctrl) parts.push('⌃')
     if (parsed.alt) parts.push('⌥')
     if (parsed.shift) parts.push('⇧')
     if (parsed.mod || parsed.meta) parts.push('⌘')
-    parts.push(parsed.key)
+    parts.push(parsed.key === 'Backspace' ? '⌫' : key)
     return parts.join('')
   }
   if (parsed.mod || parsed.ctrl) parts.push('Ctrl')
   if (parsed.meta) parts.push('Meta')
   if (parsed.alt) parts.push('Alt')
   if (parsed.shift) parts.push('Shift')
-  parts.push(parsed.key)
+  parts.push(key)
   return parts.join('+')
 }
 
@@ -275,7 +327,7 @@ export class ShortcutRegistry {
   private listeners = new Set<() => void>()
   private onStorage?: (event: StorageEvent) => void
 
-  constructor(storage: StorageLike | null = getDefaultStorage()) {
+  constructor(storage: StorageLike | null = getDefaultStorage(), private readonly mac = detectMac()) {
     this.storage = storage
     this.resetDefaults(false)
     this.load()
@@ -327,8 +379,9 @@ export class ShortcutRegistry {
     try {
       const overrides: Record<string, string> = {}
       for (const def of SHORTCUT_DEFINITIONS) {
-        const current = this.bindings.get(def.id) ?? def.defaultCombo
-        if (current !== def.defaultCombo) {
+        const fallback = this.defaultCombo(def)
+        const current = this.bindings.get(def.id) ?? fallback
+        if (current !== fallback) {
           overrides[def.id] = current
         }
       }
@@ -417,14 +470,14 @@ export class ShortcutRegistry {
   resetOne(id: ShortcutCommandId) {
     const def = SHORTCUT_DEFINITIONS.find(item => item.id === id)
     if (!def) return
-    this.bindings.set(id, def.defaultCombo)
+    this.bindings.set(id, this.defaultCombo(def))
     this.persist()
     this.notify()
   }
 
   resetDefaults(save = true) {
     for (const def of SHORTCUT_DEFINITIONS) {
-      this.bindings.set(def.id, def.defaultCombo)
+      this.bindings.set(def.id, this.defaultCombo(def))
     }
     if (save) {
       this.persist()
@@ -432,8 +485,13 @@ export class ShortcutRegistry {
     }
   }
 
-  match(event: KeyEventLike, inFormField: boolean, isMac = detectMac()): ShortcutDefinition | null {
+  private defaultCombo(def: ShortcutDefinition) {
+    return this.mac ? def.macDefaultCombo ?? def.defaultCombo : def.defaultCombo
+  }
+
+  match(event: KeyEventLike, inFormField: boolean, isMac = this.mac, tableOnly = false): ShortcutDefinition | null {
     for (const def of SHORTCUT_DEFINITIONS) {
+      if ((def.category === '表格') !== tableOnly) continue
       const combo = this.get(def.id)
       if (!combo) continue
       if (def.editorOnly && inFormField) continue

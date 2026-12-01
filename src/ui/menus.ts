@@ -302,7 +302,7 @@ export class MenuBar {
         { kind: 'item', label: '撤销', onSelect: () => this.ctx.dispatch({ type: 'undo' }) },
         { kind: 'item', label: '重做', onSelect: () => this.ctx.dispatch({ type: 'redo' }) },
         { kind: 'separator' },
-        { kind: 'item', label: '复制为 Markdown', onSelect: () => this.ctx.dispatch({ type: 'copy-markdown' }) },
+      { kind: 'item', label: '复制为 Markdown', shortcutId: 'edit.copyMarkdown', onSelect: () => this.ctx.dispatch({ type: 'copy-markdown' }) },
         { kind: 'item', label: '复制为 HTML', onSelect: () => this.ctx.dispatch({ type: 'copy-html' }) },
         { kind: 'item', label: '粘贴为纯文本', shortcutId: 'edit.pastePlain', onSelect: () => this.ctx.dispatch({ type: 'paste-plain' }) },
         { kind: 'separator' },
@@ -478,16 +478,19 @@ export class MenuBar {
       inline: [
         item('加粗', 'bold', 'format.bold'), item('斜体', 'italic', 'format.italic'), item('下划线', 'underline', 'format.underline'),
         item('高亮', 'highlight'), item('上标', 'superscript'), item('下标', 'subscript'), item('删除线', 'strike', 'format.strike'),
-        item('行内代码', 'inline-code', 'format.inlineCode'), item('插入链接', 'link', 'format.link'), item('清除格式', 'clear'),
+        item('行内代码', 'inline-code', 'format.inlineCode'), item('插入链接', 'link', 'format.link'), item('清除格式', 'clear', 'format.clear'),
       ],
       blocks: [
-        item('一级标题', 'heading-1', 'format.heading1'), item('二级标题', 'heading-2', 'format.heading2'),
-        item('三级标题', 'heading-3', 'format.heading3'), item('引用块', 'quote', 'format.quote'), item('无序列表', 'bullet-list'),
-        item('有序列表', 'ordered-list'), item('任务列表', 'task'), item('表格', 'table'), item('代码块', 'code-block', 'format.codeBlock'),
+        item('普通段落', 'paragraph', 'format.paragraph'), item('一级标题', 'heading-1', 'format.heading1'), item('二级标题', 'heading-2', 'format.heading2'),
+        item('三级标题', 'heading-3', 'format.heading3'), item('四级标题', 'heading-4', 'format.heading4'),
+        item('五级标题', 'heading-5', 'format.heading5'), item('六级标题', 'heading-6', 'format.heading6'),
+        item('引用块', 'quote', 'format.quote'), item('无序列表', 'bullet-list', 'format.bulletList'),
+        item('有序列表', 'ordered-list', 'format.orderedList'), item('任务列表', 'task'), item('插入表格', 'table', 'format.table'),
+        item('代码块', 'code-block', 'format.codeBlock'),
         item('数学公式块 (LaTeX)', 'math'), item('Mermaid 图表', 'mermaid'), item('分割线', 'rule'),
         item('插入目录 [TOC]', 'toc'), item('插入脚注', 'footnote'),
       ],
-      media: [item('插入图片语法', 'image'), {
+      media: [item('插入图片语法', 'image', 'format.image'), {
         kind: 'item' as const, label: '导入本地图片…', onSelect: () => this.ctx.dispatch({ type: 'image-import' }),
       }],
     }
@@ -495,7 +498,9 @@ export class MenuBar {
 
   editorFormatCommands(): ContextItem[] {
     const { inline, blocks, media } = this.formatItems()
-    const commands = (items: MenuItem[]) => items.map(({ label, onSelect }) => ({ label, run: onSelect }))
+    const commands = (items: MenuItem[]) => items.map(({ label, onSelect, shortcutId }) => ({
+      label, run: onSelect, shortcut: shortcutId ? this.ctx.shortcuts.getLabel(shortcutId, this.isMac) : undefined,
+    }))
     return [
       { label: '行内样式', items: commands(inline) },
       { label: '段落与块级结构', items: commands(blocks) },

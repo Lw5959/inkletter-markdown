@@ -43,8 +43,8 @@ fn fit_webview(view: &NSView) {
         view.setFrame(bounds);
         view.setNeedsLayout(true);
         view.layoutSubtreeIfNeeded();
+        view.setNeedsDisplay(true);
     }
-    view.setNeedsDisplay(true);
 }
 
 fn is_zooming(label: &str) -> bool {
@@ -424,6 +424,7 @@ pub async fn titlebar_apply(
 pub async fn qa_titlebar(
     window: WebviewWindow,
     hold_webview_size: Option<bool>,
+    window_width: Option<f64>,
 ) -> Result<serde_json::Value, String> {
     use objc2_app_kit::{NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility};
     let (sender, receiver) = oneshot::channel();
@@ -435,6 +436,11 @@ pub async fn qa_titlebar(
                 let root = window.contentView().ok_or("未找到验收窗口的内容视图")?;
                 let view = unsafe { webview.inner().cast::<NSView>().as_ref() }
                     .ok_or("未找到验收窗口的 WebView")?;
+                if let Some(width) = window_width {
+                    let mut frame = window.frame();
+                    frame.size.width = width;
+                    window.setFrame_display(frame, true);
+                }
                 // 复现 AppKit 窗口已放大、WebView 仍停在旧尺寸的情况。
                 if hold_webview_size == Some(true) {
                     view.setAutoresizingMask(Resize::empty());
@@ -468,6 +474,7 @@ pub async fn qa_titlebar(
                 Ok(serde_json::json!({
                     "effects": effects,
                     "buttonCenters": button_centers,
+                    "backgroundAlpha": window.backgroundColor().alphaComponent(),
                     "targetCenter": HEIGHT / 2.,
                     "contentSize": [content.size.width, content.size.height],
                     "rootSize": [outer.size.width, outer.size.height],

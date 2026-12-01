@@ -6,10 +6,12 @@ import { defaultHighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirr
 import { languages } from '@codemirror/language-data'
 import { parser } from '@lezer/markdown'
 import { markdownSyntax } from './syntax'
-import type { Editor, EditorContext, EditorMode, EditorOptions, OutlineEntry, Presentation, Selection } from '../contracts'
+import type { Editor, EditorContext, EditorMode, EditorOptions, OutlineEntry, Presentation, Selection, TableContext, TableOperation } from '../contracts'
 import { coalesceEndings, encode, encodedOffset, locate, originalOffset, originalSlice, rawBuffer, rawHistory, restoreRaw } from './buffer'
 import { applyFormat, blockFormats, lineFormats } from './formats'
 import { liveDecoration, liveInsertionPoint } from './live'
+import { closeTableEdit, editingTable, focusTableCell, tableTarget } from './live-table'
+import { canEditTable, editTable } from './table'
 import { headingId, headingText, safeUrl } from './render'
 import { frontMatter } from './front-matter'
 import './document.css'
@@ -52,7 +54,7 @@ export function createEditor(host: HTMLElement, options: EditorOptions): Editor 
       ...(display.readonly ? { tabindex: '0', 'aria-readonly': 'true' } : {}),
     }),
   ]
-  const modeExtensions = () => currentMode === 'live' ? live : syntaxHighlighting(defaultHighlightStyle)
+  const modeExtensions = () => currentMode === 'live' ? live.extensions : syntaxHighlighting(defaultHighlightStyle)
   const extensions = () => [
     rawBuffer, originalSelection, rawHistory, coalesceEndings, history(),
     invertedEffects.of(tr => tr.docChanged || tr.effects.some(effect => effect.is(restoreRaw))
@@ -167,6 +169,37 @@ export function createEditor(host: HTMLElement, options: EditorOptions): Editor 
       }
     }
     return context
+  }
+
+  function tableAt(target: Element): TableContext | null {
+    const cell = tableTarget(view, target)
+    if (!cell) return null
+    const { state } = view
+    const raw = state.field(rawBuffer)
+    const from = originalOffset(state.doc, raw, cell.from)
+    const to = originalOffset(state.doc, raw, cell.to)
+    const source = originalSlice(state.doc, raw, cell.from, cell.to)
+    // 右键菜单打开后单元格可能失焦并重绘。用原始文档快照校验菜单指向的表格。
+    const canRun = (operation: TableOperation) => currentMode === 'live' && !view.state.readOnly &&
+      view.state.doc === state.doc && view.state.field(rawBuffer) === raw && canEditTable(operation, cell)
+    return {
+      markdown: source, canRun, lastCell: cell.row === cell.rows - 1 && cell.column === cell.columns - 1,
+      select() {
+        closeTableEdit(view)
+        select({ anchor: from, head: to }, false)
+        view.focus()
+      },
+      run(operation, firstColumn) {
+        if (!canRun(operation)) return false
+        const next = editTable(source, operation, cell)
+        if (next.text === source) return true
+        closeTableEdit(view)
+        replace(from, to, next.text, { anchor: from, head: from })
+        if (next.text) focusTableCell(view, cell.from, next.row, firstColumn ? 0 : next.column)
+        view.focus()
+        return true
+      },
+    }
   }
 
   async function pasteAssets(files: File[]) {
@@ -317,6 +350,7 @@ export function createEditor(host: HTMLElement, options: EditorOptions): Editor 
     getMarkdown: () => originalSlice(view.state.doc, view.state.field(rawBuffer)),
     getSelection,
     contextAt,
+    tableAt,
     select,
     replace,
     pasteText,
@@ -334,6 +368,9 @@ export function createEditor(host: HTMLElement, options: EditorOptions): Editor 
     },
     format(kind) {
       if (view.state.readOnly) return
+      // 表格中的块级命令会破坏分列，用户可在表格外继续插入段落结构。
+      if (currentMode === 'live' && (blockFormats.has(kind) || lineFormats.has(kind) || kind === 'clear') &&
+          (editingTable(view) || tableTarget(view, host.ownerDocument.activeElement ?? host))) return
       const { doc } = view.state
       const raw = view.state.field(rawBuffer)
       const { anchor, head } = getSelection()
@@ -355,6 +392,12 @@ export function createEditor(host: HTMLElement, options: EditorOptions): Editor 
       const start = from + leading.length + formatted.start
       const end = from + leading.length + formatted.end
       replace(from, to, leading + formatted.text + trailing, anchor <= head ? { anchor: start, head: end } : { anchor: end, head: start })
+      if (kind === 'table' && currentMode === 'live') {
+        const next = view.state
+        focusTableCell(view, locate(next.doc, next.field(rawBuffer), from + leading.length).pos, 0, 0)
+        // 插表命令立即刷新实时视图，让光标直接进入首格。
+        live.refreshBlocks(view)
+      }
       view.focus()
     },
     getOutline,

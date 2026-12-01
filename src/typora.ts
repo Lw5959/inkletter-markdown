@@ -16,8 +16,13 @@ const shortcutNames: Partial<Record<ShortcutCommandId, string[]>> = {
   'format.bold': ['Bold', 'Strong', '粗体', '着重'], 'format.italic': ['Italic', 'Emphasis'],
   'format.underline': ['Underline'], 'format.strike': ['Strike', 'Strikethrough'],
   'format.inlineCode': ['Inline Code', 'Code', '代码'], 'format.link': ['Link', 'Hyperlink', '链接'],
+  'format.image': ['Image', '插入图片'], 'format.paragraph': ['Paragraph'],
   'format.heading1': ['Heading 1', '标题 1', '标题1'], 'format.heading2': ['Heading 2', '标题 2', '标题2'],
   'format.heading3': ['Heading 3', '标题 3', '标题3'], 'format.quote': ['Quote', 'Blockquote', '引用'],
+  'format.heading4': ['Heading 4', '标题 4', '标题4'], 'format.heading5': ['Heading 5', '标题 5', '标题5'],
+  'format.heading6': ['Heading 6', '标题 6', '标题6'], 'format.orderedList': ['Ordered List'],
+  'format.bulletList': ['Unordered List'], 'format.table': ['Table', 'Insert Table'], 'format.clear': ['Clear Format'],
+  'edit.copyMarkdown': ['Copy As Markdown'], 'table.row-below': ['Insert Row Below'], 'table.delete-row': ['Delete Row'],
   'format.codeBlock': ['Code Fences', 'Code Block'], 'edit.pastePlain': ['Paste as Plain Text', '粘贴为纯文本'],
 }
 

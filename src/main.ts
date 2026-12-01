@@ -105,6 +105,9 @@ const shell = mountShell(document.querySelector<HTMLElement>('#app')!, {
   onWindowAppearance: appearance => {
     void getCurrentWindow().setTheme(appearance).catch(error => console.error('窗口外观切换失败', error))
   },
+  onWindowBackground: macTitlebar ? color => {
+    void getCurrentWindow().setBackgroundColor(color).catch(error => console.error('窗口背景色切换失败', error))
+  } : undefined,
 })
 // 桌面端启动默认收起左侧栏、不自动带出上次打开的文件夹，避免空白窗口闪现或残留旧目录。
 shell.setLeftOpen(false)

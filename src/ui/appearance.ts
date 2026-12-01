@@ -33,11 +33,11 @@ function readableColor(color: Color, background: Color, minimum: number): Color 
   return neutral
 }
 
-export function createAppearance(
-  paper: HTMLElement,
-  updateNative?: (theme: Appearance | null) => void,
-  onApply?: (appearance: Appearance) => void,
-) {
+export function createAppearance(paper: HTMLElement, options: {
+  updateNative?: (theme: Appearance | null) => void
+  updateBackground?: (color: Color) => void
+  onApply?: (appearance: Appearance) => void
+} = {}) {
   const root = paper.ownerDocument.documentElement
   const system = paper.ownerDocument.defaultView!.matchMedia('(prefers-color-scheme: dark)')
   const canvas = paper.ownerDocument.createElement('canvas')
@@ -46,6 +46,7 @@ export function createAppearance(
   let theme: Theme | undefined
   let appearance: Appearance = 'light'
   let windowTheme: Appearance | null = null
+  let windowBackground = ''
 
   function readColor(color: string): Color | undefined {
     if (!pixel || !color.trim()) return undefined
@@ -111,9 +112,19 @@ export function createAppearance(
     const nextWindowTheme = nativeAuto ? null : appearance
     if (windowTheme !== nextWindowTheme) {
       windowTheme = nextWindowTheme
-      updateNative?.(windowTheme)
+      options.updateNative?.(windowTheme)
     }
-    onApply?.(appearance)
+    if (options.updateBackground) {
+      // 以正文实际底色填充原生窗口，拖宽时 WebKit 尚未提交的区域也有主题底色。
+      const background = readColor(getComputedStyle(paper).backgroundColor)
+        ?? readColor(getComputedStyle(root).backgroundColor) ?? (appearance === 'dark' ? black : white)
+      const key = background.join(',')
+      if (key !== windowBackground) {
+        windowBackground = key
+        options.updateBackground(background)
+      }
+    }
+    options.onApply?.(appearance)
   }
 
   system.addEventListener('change', apply)
@@ -125,7 +136,7 @@ export function createAppearance(
       system.removeEventListener('change', apply)
       delete root.dataset.inkletterAppearance
       clearPalette()
-      if (windowTheme !== null) updateNative?.(null)
+      if (windowTheme !== null) options.updateNative?.(null)
     },
   }
 }

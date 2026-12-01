@@ -437,12 +437,12 @@ export class ModalManager {
       noticeEl.textContent = statusMessage
       listWrap.replaceChildren()
       const q = filterInput.value.trim().toLowerCase()
-      const categories: ShortcutCategory[] = ['文件', '导航与检索', '视图与侧栏', '格式与编辑', '设置']
+      const categories: ShortcutCategory[] = ['文件', '导航与检索', '视图与侧栏', '格式与编辑', '表格', '设置']
 
       for (const category of categories) {
         const defs = SHORTCUT_DEFINITIONS.filter(def => {
           if (def.category !== category) return false
-          if (!q) return true
+          if (!q || category.toLowerCase().includes(q)) return true
           const label = registry.getLabel(def.id, isMac).toLowerCase()
           const combo = registry.get(def.id).toLowerCase()
           return def.label.toLowerCase().includes(q) || label.includes(q) || combo.includes(q)

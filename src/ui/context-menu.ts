@@ -1,11 +1,14 @@
 import { copyTextToClipboard, el } from './helpers'
 import { icons } from './icons'
 
-export type ContextCommand = {
+type ContextEntry = {
   label: string
+  shortcut?: string
   icon?: string
   disabled?: boolean
-} & ({ run: () => void } | { items: readonly ContextItem[] })
+}
+type ContextAction = ContextEntry & { run: () => void }
+export type ContextCommand = ContextAction | (ContextEntry & { items: readonly (ContextAction | null)[] })
 export type ContextItem = ContextCommand | null
 
 const openMenus = new WeakMap<Document, (restore?: boolean) => void>()
@@ -29,7 +32,7 @@ export function buttonCommand(label: string, button: HTMLButtonElement): Context
   }
 }
 
-export function copyCommand(label: string, value: string, area: HTMLElement, notify?: (message: string) => void): ContextCommand {
+export function copyCommand(label: string, value: string, area: HTMLElement, notify?: (message: string) => void): ContextAction {
   return {
     label, icon: icons.copy,
     run: async () => {
@@ -65,6 +68,10 @@ export function bindContextMenu(
     // 菜单跟随原生子窗口或弹窗，在视口内定位，避免被列表的滚动区裁掉。
     const host = area.closest('dialog[open], .app-dialog, .yy-modal') ?? area.closest('.yy-shell') ?? document.body
     const menu = el('div', { className: 'yy-context-menu yy-chrome', attrs: { role: 'menu', 'aria-label': label, tabindex: '-1' } })
+    const submenu = el('div', {
+      className: 'yy-context-menu yy-context-submenu yy-chrome',
+      attrs: { role: 'menu', id: 'yy-context-submenu', tabindex: '-1', hidden: '' },
+    })
     const events = new AbortController()
     const { signal } = events
     const observer = new MutationObserver(() => {
@@ -74,15 +81,19 @@ export function bindContextMenu(
     const anchor = typeof trigger === 'function' ? trigger(target) : trigger
     const rect = (point ? anchor : target).getBoundingClientRect()
     const active = document.activeElement as HTMLElement | null
-    let focusable: HTMLButtonElement[] = []
-    let branch: ContextCommand | undefined
+    let branch: HTMLButtonElement | undefined
+    let closeTimer = 0
+    const edge = 8
+    const buttons = (panel: HTMLElement) => [...panel.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
 
     function close(restore = false) {
       if (signal.aborted) return
       events.abort()
       observer.disconnect()
+      window.clearTimeout(closeTimer)
       openMenus.delete(document)
       menu.remove()
+      submenu.remove()
       if (anchor.getAttribute('aria-haspopup') === 'menu') anchor.removeAttribute('aria-expanded')
       if (!restore) return
       const to = !point && active && (area.contains(active) || keyboard?.target === active) ? active
@@ -90,54 +101,88 @@ export function bindContextMenu(
       if (to?.isConnected) to.focus({ preventScroll: true })
     }
 
-    function back() {
-      const from = branch
+    function closeBranch(restore = submenu.contains(document.activeElement)) {
+      window.clearTimeout(closeTimer)
+      if (!branch) return
+      const parent = branch
       branch = undefined
-      render(items, from)
+      parent.setAttribute('aria-expanded', 'false')
+      submenu.hidden = true
+      if (restore) parent.focus({ preventScroll: true })
     }
 
-    function render(entries: readonly ContextItem[], focused?: ContextCommand) {
-      focusable = []
-      let focus: HTMLButtonElement | undefined
-      menu.replaceChildren(...entries.map(command => {
+    function deferBranchClose() {
+      if (!branch) return
+      window.clearTimeout(closeTimer)
+      // 指针斜着移到子菜单时会经过相邻菜单项，留出穿过这段距离的时间。
+      closeTimer = window.setTimeout(() => closeBranch(), 180)
+    }
+
+    function positionBranch() {
+      if (!branch) return
+      const parent = menu.getBoundingClientRect()
+      const item = branch.getBoundingClientRect()
+      if (item.bottom <= parent.top || item.top >= parent.bottom) { closeBranch(); return }
+      const right = window.innerWidth - edge - parent.right + 1
+      const left = parent.left - edge + 1
+      submenu.style.maxWidth = ''
+      const preferRight = submenu.offsetWidth <= right || right >= left
+      submenu.style.maxWidth = `${Math.max(144, preferRight ? right : left)}px`
+      const x = preferRight ? parent.right - 1 : parent.left - submenu.offsetWidth + 1
+      submenu.style.left = `${Math.max(edge, Math.min(x, window.innerWidth - submenu.offsetWidth - edge))}px`
+      submenu.style.top = `${Math.max(edge, Math.min(item.top - 5, window.innerHeight - submenu.offsetHeight - edge))}px`
+    }
+
+    function openBranch(item: HTMLButtonElement, command: Extract<ContextCommand, { items: unknown }>, focus: boolean) {
+      window.clearTimeout(closeTimer)
+      if (branch !== item) {
+        closeBranch()
+        branch = item
+        item.setAttribute('aria-expanded', 'true')
+        submenu.setAttribute('aria-label', command.label)
+        render(submenu, command.items)
+        submenu.hidden = false
+        submenu.scrollTop = 0
+        positionBranch()
+      }
+      if (focus) (buttons(submenu)[0] ?? submenu).focus({ preventScroll: true })
+    }
+
+    function render(panel: HTMLElement, entries: readonly ContextItem[]) {
+      panel.replaceChildren(...entries.map(command => {
         if (!command) return el('div', { className: 'yy-menu-sep', attrs: { role: 'separator' } })
         const item = el('button', {
           className: 'yy-menu-item', type: 'button', attrs: { role: 'menuitem', tabindex: '-1' },
         }, el('span', { className: 'yy-menu-label', text: command.label }))
         if (command.icon) item.prepend(el('span', { className: 'yy-menu-check', html: command.icon }))
+        if (command.shortcut) item.append(el('kbd', { className: 'yy-menu-kbd', text: command.shortcut }))
         if ('items' in command) {
           item.setAttribute('aria-haspopup', 'menu')
+          item.setAttribute('aria-expanded', 'false')
+          item.setAttribute('aria-controls', submenu.id)
           item.append(el('span', { className: 'yy-icon', html: icons.chevronRight }))
-        }
-        item.disabled = !!command.disabled
-        if (!item.disabled) focusable.push(item)
-        if (command === focused) focus = item
-        item.addEventListener('click', () => {
-          if ('items' in command) {
-            branch = command
-            render([{ label: '返回', icon: icons.chevronLeft, run: back }, null, ...command.items])
-          } else if (command.run === back) {
-            back()
-          } else {
+          item.addEventListener('pointerenter', event => {
+            if (!item.disabled && event.pointerType !== 'touch') openBranch(item, command, false)
+          })
+          item.addEventListener('click', () => openBranch(item, command, true))
+        } else {
+          if (panel === menu) item.addEventListener('pointerenter', deferBranchClose)
+          item.addEventListener('click', () => {
             close(true)
             command.run()
-          }
-        })
+          })
+        }
+        item.disabled = !!command.disabled
         return item
       }))
-      const edge = 8
-      menu.style.left = `${Math.max(edge, Math.min(point?.x ?? rect.left, window.innerWidth - menu.offsetWidth - edge))}px`
-      menu.style.top = `${Math.max(edge, Math.min(point?.y ?? rect.bottom, window.innerHeight - menu.offsetHeight - edge))}px`
-      menu.scrollTop = 0
-      const first = focus ?? focusable[branch ? 1 : 0] ?? focusable[0] ?? menu
-      first.focus({ preventScroll: true })
     }
 
     openMenus.set(document, close)
-    host.append(menu)
+    // 两个菜单独立滚动，子菜单不会被一级菜单的边框裁切。
+    host.append(menu, submenu)
     if (anchor.getAttribute('aria-haspopup') === 'menu') anchor.setAttribute('aria-expanded', 'true')
     function outside(event: Event) {
-      if (!menu.contains(event.target as Node)) close()
+      if (!menu.contains(event.target as Node) && !submenu.contains(event.target as Node)) close()
     }
     document.addEventListener('pointerdown', outside, { capture: true, signal })
     document.addEventListener('focusin', outside, { signal })
@@ -146,28 +191,40 @@ export function bindContextMenu(
     }, { capture: true, signal })
     window.addEventListener('resize', () => close(true), { signal })
     window.addEventListener('blur', () => close(), { signal })
-    menu.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation() })
-    menu.addEventListener('keydown', event => {
-      const index = focusable.indexOf(document.activeElement as HTMLButtonElement)
-      let next = -1
-      switch (event.key) {
-        case 'Tab': close(true); return
-        case 'Escape': branch ? back() : close(true); break
-        case 'ArrowLeft': if (branch) back(); break
-        case 'ArrowRight':
-          if (focusable[index]?.getAttribute('aria-haspopup') === 'menu') focusable[index].click()
-          break
-        case 'Home': next = 0; break
-        case 'End': next = focusable.length - 1; break
-        case 'ArrowDown': next = (index + 1) % focusable.length; break
-        case 'ArrowUp': next = index <= 0 ? focusable.length - 1 : index - 1; break
-        default: return
-      }
-      event.preventDefault()
-      event.stopPropagation()
-      focusable[next]?.focus()
-    })
-    render(items)
+    menu.addEventListener('scroll', positionBranch)
+    for (const panel of [menu, submenu]) {
+      panel.addEventListener('pointerenter', () => window.clearTimeout(closeTimer))
+      panel.addEventListener('pointerleave', () => {
+        if (!submenu.contains(document.activeElement)) deferBranchClose()
+      })
+      panel.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation() })
+      panel.addEventListener('keydown', event => {
+        const focusable = buttons(panel)
+        const index = focusable.indexOf(document.activeElement as HTMLButtonElement)
+        let next = -1
+        switch (event.key) {
+          case 'Tab': close(true); return
+          case 'Escape': branch ? closeBranch(true) : close(true); break
+          case 'ArrowLeft': if (branch) closeBranch(true); break
+          case 'ArrowRight':
+            if (focusable[index]?.getAttribute('aria-haspopup') === 'menu') focusable[index].click()
+            break
+          case 'Home': next = 0; break
+          case 'End': next = focusable.length - 1; break
+          case 'ArrowDown': next = (index + 1) % focusable.length; break
+          case 'ArrowUp': next = index <= 0 ? focusable.length - 1 : index - 1; break
+          default: return
+        }
+        event.preventDefault()
+        event.stopPropagation()
+        focusable[next]?.focus()
+      })
+    }
+    render(menu, items)
+    menu.style.left = `${Math.max(edge, Math.min(point?.x ?? rect.left, window.innerWidth - menu.offsetWidth - edge))}px`
+    menu.style.top = `${Math.max(edge, Math.min(point?.y ?? rect.bottom, window.innerHeight - menu.offsetHeight - edge))}px`
+    const first = buttons(menu)[0] ?? menu
+    first.focus({ preventScroll: true })
   }
 
   area.addEventListener('contextmenu', event => open(event, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined))
@@ -175,4 +232,5 @@ export function bindContextMenu(
   keyboard?.target.addEventListener('keydown', event => {
     if (isContextMenuKey(event)) open(event, undefined, keyboard.selected())
   })
+  return (event: MouseEvent, target: Element) => open(event, undefined, target)
 }

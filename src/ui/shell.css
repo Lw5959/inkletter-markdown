@@ -1182,6 +1182,11 @@ html[data-inkletter-titlebar] .yy-shell[data-mac-titlebar="true"] .yy-topbar {
   z-index: 320;
 }
 
+:is(.yy-shell, .app-dialog) .yy-context-submenu .yy-menu-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* Outline */
 .yy-shell .yy-outline-item {
   width: 100%;

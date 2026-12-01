@@ -6,6 +6,7 @@ import type { EditorOptions } from '../contracts'
 import { LiveBlock } from './live-block'
 import { renderMarkdown } from './render'
 import { markdownSyntax } from './syntax'
+import { cellRanges, type TableCell } from './table'
 
 export const cellEdit = Annotation.define<boolean>()
 export const refreshTable = StateEffect.define<null>()
@@ -13,6 +14,7 @@ export const refreshTable = StateEffect.define<null>()
 type MountedTable = { length: number; generation: number; close?: (refresh?: boolean) => void }
 const mounts = new WeakMap<HTMLElement, MountedTable>()
 const editing = new WeakMap<EditorView, HTMLElement>()
+const pendingFocus = new WeakMap<EditorView, { doc: EditorState['doc']; from: number; row: number; column: number }>()
 
 export function editingTable(view: EditorView) {
   const element = editing.get(view)
@@ -21,31 +23,34 @@ export function editingTable(view: EditorView) {
   return { from, to: from + mounts.get(element)!.length }
 }
 
-function isEscaped(line: string, index: number) {
-  let slashes = 0
-  for (let i = index - 1; i >= 0 && line[i] === '\\'; i--) slashes++
-  return slashes % 2 === 1
+export function tableTarget(view: EditorView, target: Element): (TableCell & { from: number; to: number }) | null {
+  const cell = target.closest<HTMLTableCellElement>('td, th')
+  const element = cell?.closest<HTMLElement>('.live-table-preview')
+  if (!cell || !element || !view.dom.contains(element) || !mounts.has(element)) return null
+  const table = element.querySelector('table')
+  if (!table || cell.closest('table') !== table) return null
+  const from = view.posAtDOM(element)
+  const { doc } = view.state
+  const last = doc.lineAt(from).number + table.rows.length
+  if (last > doc.lines) return null
+  return {
+    from, to: doc.line(last).to,
+    row: (cell.parentElement as HTMLTableRowElement).rowIndex, column: cell.cellIndex,
+    rows: table.rows.length, columns: table.rows[0].cells.length,
+  }
 }
 
-function cellRange(line: string, column: number) {
-  // 和表格渲染器按未转义竖线分列（正确统计连续反斜杠奇偶性）。单元格范围跳过周围排版空格。
-  const pipes: number[] = []
-  for (let i = 0; i < line.length; i++) if (line[i] === '|' && !isEscaped(line, i)) pipes.push(i)
-  const leading = pipes.length > 0 && !line.slice(0, pipes[0]).trim()
-  const trailing = pipes.length > 0 && !line.slice(pipes[pipes.length - 1] + 1).trim()
-  const boundaries = [...(leading ? [] : [-1]), ...pipes, ...(trailing ? [] : [line.length])]
-  if (column + 1 >= boundaries.length) {
-    const at = line.trimEnd().length
-    return { from: at, to: at, prefix: (trailing ? ' ' : ' | ') + ' | '.repeat(column + 1 - boundaries.length), suffix: ' |' }
-  }
-  const start = boundaries[column] + 1
-  const end = boundaries[column + 1]
-  const source = line.slice(start, end)
-  const from = start + source.length - source.trimStart().length
-  return { from, to: Math.max(from, start + source.trimEnd().length), prefix: '', suffix: '' }
+export function closeTableEdit(view: EditorView) {
+  const element = editing.get(view)
+  if (element) mounts.get(element)?.close?.(false)
+}
+
+export function focusTableCell(view: EditorView, from: number, row: number, column: number) {
+  pendingFocus.set(view, { doc: view.state.doc, from, row, column })
 }
 
 function cellText(text: string) {
+  // 新输入的竖线使用奇数个反斜杠，语法树和渲染器都会把它留在格内。
   return text.replace(/\r\n|[\r\n]/g, ' ').replace(/(\\*)\|/g, (_match, slashes: string) =>
     slashes.length % 2 === 1 ? slashes + '|' : slashes + '\\|')
 }
@@ -62,8 +67,29 @@ export class LiveTable extends LiveBlock {
     mounts.set(element, { generation: 0, length: this.source.length })
     const start = (event: MouseEvent | KeyboardEvent) => {
       const cell = (event.target as HTMLElement | null)?.closest?.<HTMLTableCellElement>('td, th')
-      if (!cell || !element.contains(cell) || view.state.readOnly || cell.querySelector('.live-cell-editor')) return
-      if (event.type === 'keydown' && (event as KeyboardEvent).key !== 'Enter') return
+      if (view.state.readOnly) return
+      if (!cell) {
+        if (event.target instanceof Element && event.target.closest('.live-table-actions')) return
+        const table = element.querySelector('table')
+        if (!(event instanceof MouseEvent) || !table || event.clientY < table.getBoundingClientRect().bottom) return
+        const { doc } = view.state
+        const last = doc.lineAt(view.posAtDOM(element) + mounts.get(element)!.length)
+        if (last.number >= doc.lines) return
+        const next = doc.line(last.number + 1)
+        if (next.text.trim()) return
+        // 表格下边距属于不可编辑组件。点击这里时显式进入下一空行，避免光标仍指向原单元格。
+        event.preventDefault()
+        event.stopPropagation()
+        closeTableEdit(view)
+        view.dispatch({ selection: { anchor: next.from } })
+        view.focus()
+        return
+      }
+      if (!element.contains(cell) || cell.querySelector('.live-cell-editor')) return
+      if (event.type === 'keydown') {
+        const key = event as KeyboardEvent
+        if (key.key !== 'Enter' || key.isComposing || key.keyCode === 229 || key.metaKey || key.ctrlKey || key.altKey || key.shiftKey) return
+      }
       if (event.target instanceof Element && event.target.closest('a[href]') && (event.metaKey || event.ctrlKey)) return
       event.preventDefault()
       event.stopPropagation()
@@ -71,7 +97,17 @@ export class LiveTable extends LiveBlock {
       if (previous) mounts.get(previous)?.close?.()
       this.openCell(view, element, cell, event.type === 'click' ? event as MouseEvent : undefined)
     }
+    element.addEventListener('mousedown', event => {
+      if (event.button !== 0 || editing.get(view) !== element || !(event.target instanceof Element)) return
+      const target = event.target
+      // WebKit 会在 click 前触发失焦。切换单元格时让 click 先接住目标格，避免它被重绘替换。
+      if (target.closest('td, th, .live-table-actions') && !target.closest('.live-cell-editor')) event.preventDefault()
+    })
     element.addEventListener('click', start)
+    // 候选字确认由系统输入法处理，不能触发内层编辑器的回车、跳格或行操作。
+    element.addEventListener('keydown', event => {
+      if (event.isComposing || event.keyCode === 229) event.stopPropagation()
+    }, true)
     element.addEventListener('keydown', start)
     this.render(element, view)
     return element
@@ -92,8 +128,28 @@ export class LiveTable extends LiveBlock {
     renderMarkdown(this.source, this.options).then(html => {
       if (!element.isConnected || mount.generation !== generation || mount.close) return
       element.innerHTML = html
+      const table = element.querySelector('table')
+      if (table && element.closest('.yy-shell:not(.yy-mobile)')) {
+        const frame = element.ownerDocument.createElement('div')
+        frame.className = 'live-table-frame'
+        const actions = element.ownerDocument.createElement('button')
+        actions.type = 'button'
+        actions.className = 'live-table-actions'
+        actions.setAttribute('aria-label', '选中整张表格并打开操作')
+        actions.setAttribute('aria-haspopup', 'menu')
+        actions.textContent = '⋯'
+        table.replaceWith(frame)
+        frame.append(table, actions)
+      }
       if (!view.state.readOnly) {
         for (const cell of element.querySelectorAll<HTMLTableCellElement>('td, th')) cell.tabIndex = 0
+        const request = pendingFocus.get(view)
+        if (request && request.doc === view.state.doc && request.from === view.posAtDOM(element)) {
+          pendingFocus.delete(view)
+          // 行列变动会重建预览。若用户已离开编辑器，异步渲染不能抢回焦点。
+          const cell = table?.rows[request.row]?.cells[request.column]
+          if (view.hasFocus && cell) this.openCell(view, element, cell)
+        }
       }
       this.measureHeight(view, element)
     }).catch(() => {
@@ -110,13 +166,17 @@ export class LiveTable extends LiveBlock {
     const number = doc.lineAt(tableFrom).number + (row ? row + 1 : 0)
     if (number > doc.lines) return
     const line = doc.line(number)
-    const range = cellRange(line.text, cell.cellIndex)
+    const cells = cellRanges(line.text)
+    const end = line.text.trimEnd()
+    const at = end.length
+    const trailing = /(?<!\\)\|$/.test(end)
+    const range = cells[cell.cellIndex] ?? { from: at, to: at }
     let from = line.from - tableFrom + range.from
     let to = line.from - tableFrom + range.to
     const mount = mounts.get(element)!
     if (from < 0 || to > mount.length) return
-    let prefix = range.prefix
-    let suffix = range.suffix
+    let prefix = cells[cell.cellIndex] ? '' : (trailing ? ' ' : ' | ') + ' | '.repeat(cell.cellIndex - cells.length)
+    let suffix = prefix ? ' |' : ''
     let current = line.text.slice(range.from, range.to)
     const preview = Array.from(cell.childNodes)
     const host = cell.ownerDocument.createElement('div')
@@ -125,7 +185,7 @@ export class LiveTable extends LiveBlock {
     editing.set(view, element)
 
     const close = (refresh = true) => {
-      if (!mount.close) return
+      if (mount.close !== close) return
       mount.close = undefined
       editing.delete(view)
       editor.destroy()
@@ -165,10 +225,11 @@ export class LiveTable extends LiveBlock {
         const after = start + to
         if (view.state.readOnly || view.state.doc.sliceString(before, after) !== current) return
         const raw = update.state.doc.toString()
-        const next = cellText(raw)
+        const next = update.docChanged ? cellText(raw) : current
         const { anchor, head } = update.state.selection.main
+        const offset = (position: number) => raw === next ? position : cellText(raw.slice(0, position)).length
         if (next === current) {
-          view.dispatch({ selection: { anchor: before + cellText(raw.slice(0, anchor)).length, head: before + cellText(raw.slice(0, head)).length } })
+          view.dispatch({ selection: { anchor: before + offset(anchor), head: before + offset(head) } })
           return
         }
         const at = before + prefix.length
@@ -180,14 +241,14 @@ export class LiveTable extends LiveBlock {
         prefix = suffix = ''
         view.dispatch({
           changes: { from: before, to: after, insert },
-          selection: { anchor: at + cellText(raw.slice(0, anchor)).length, head: at + cellText(raw.slice(0, head)).length },
+          selection: { anchor: at + offset(anchor), head: at + offset(head) },
           userEvent: 'input.type', annotations: cellEdit.of(true),
         })
       }),
     ] }) })
     host.addEventListener('focusout', () => {
       // 切换单元格时保留其余表格 DOM，等点击落到目标格再重算预览。
-      queueMicrotask(() => { if (mount.close && !host.contains(cell.ownerDocument.activeElement)) close() })
+      queueMicrotask(() => { if (!host.contains(cell.ownerDocument.activeElement)) close() })
     })
     if (click) {
       const position = editor.posAtCoords({ x: click.clientX, y: click.clientY }, false)

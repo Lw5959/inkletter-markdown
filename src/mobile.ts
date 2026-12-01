@@ -11,10 +11,11 @@ import { checkPublishedPackage } from './release-updates'
 import { createAppearance } from './ui/appearance'
 import { cancelDialog } from './ui/dialog-dismiss'
 import { FindBar } from './ui/find-bar'
-import { el } from './ui/helpers'
+import { copyTextToClipboard, el } from './ui/helpers'
 import { icons } from './ui/icons'
 import { createImagePreview } from './ui/image-preview'
 import { createPages } from './ui/pages'
+import { TABLE_COMMANDS } from './ui/shortcuts'
 import { showAutomaticUpdate, showUpdate, type UpdatePreferences, type UpdateSource } from './ui/update-dialog'
 import './ui/shell.css'
 import './ui/motion.css'
@@ -27,7 +28,7 @@ type WorkspaceFile = { uri: string; name: string; path: string; kind?: 'image' }
 type RecentFile = { uri: string; name: string }
 type Session = { theme: string; animations: boolean; autoCheckUpdates?: boolean; remoteImages?: boolean; mode: EditorMode; draft?: Draft; recoveries?: Draft[];
   recent?: RecentFile[]; workspace?: string; presentation?: Presentation; services?: MobileServiceSettings }
-type PageRow = { label: string; icon?: string; checked?: boolean; indent?: number; action: (button: HTMLButtonElement) => void }
+type PageRow = { label: string; icon?: string; checked?: boolean; disabled?: boolean; indent?: number; action: (button: HTMLButtonElement) => void }
 type BackGesture = { phase: 'start' | 'progress' | 'cancel'; progress: number; edge: 'left' | 'right' }
 
 const recentLimit = 12
@@ -95,7 +96,7 @@ const canvas = document.createElement('canvas')
 canvas.width = canvas.height = 1
 const colorPixel = canvas.getContext('2d', { willReadFrequently: true })
 let barStyle = ''
-const appearance = createAppearance(paper, undefined, syncSystemBars)
+const appearance = createAppearance(paper, { onApply: syncSystemBars })
 
 const live = modeButton('实时', 'live')
 const source = modeButton('源码', 'source')
@@ -153,6 +154,7 @@ const pages = createPages(documentArea, undefined, (current, direction) => {
 document.body.classList.add('yy-android')
 document.querySelector('#app')!.replaceChildren(el('div', { className: 'yy-shell yy-mobile' }, documentArea, pages.element))
 installMobileViewport(paper)
+bindTableLongPress()
 
 function screenHeader(heading: HTMLElement, status: HTMLElement, controls: HTMLButtonElement[]) {
   return el('header', { className: 'yy-mobile-header yy-chrome' },
@@ -546,6 +548,7 @@ function actionRow(row: PageRow) {
   const button = el('button', { className: 'yy-mobile-row', type: 'button' },
     ...(row.icon ? [el('span', { className: 'yy-mobile-row-icon', html: row.icon })] : []),
     el('span', { text: row.label }))
+  button.disabled = !!row.disabled
   if (row.indent) button.style.paddingInlineStart = `${14 + row.indent * 14}px`
   if (row.checked !== undefined) setRowChecked(button, row.checked)
   button.addEventListener('click', () => row.action(button))
@@ -573,6 +576,65 @@ function showListPage(label: string, rows: PageRow[]) {
   pages.push(label, el('div', { className: 'yy-mobile-file-page' }, list))
 }
 
+function showTableActions(target: Element) {
+  if (busy || pages.active || document.querySelector('dialog[open]')) return false
+  const table = editor.tableAt(target)
+  if (!table) return false
+  const rows: PageRow[] = [{ label: '选中整张表格', action: () => { pages.back(); table.select() } }]
+  for (const command of TABLE_COMMANDS) {
+    if (!command) continue
+    const { label, operation } = command
+    if (operation === 'copy') {
+      rows.push({ label, action: () => {
+        pages.back()
+        void copyTextToClipboard(table.markdown).then(ok => refresh(ok ? '已复制表格' : '复制失败，请重试'))
+      } })
+    } else {
+      rows.push({ label, disabled: !table.canRun(operation), action: () => { pages.back(); table.run(operation) } })
+    }
+  }
+  showListPage('表格操作', rows)
+  return true
+}
+
+function bindTableLongPress() {
+  let gesture: { id: number; x: number; y: number; timer: number } | undefined
+  let swallowClick = false
+  const previewCell = (target: EventTarget | null) => target instanceof Element &&
+    !target.closest('.live-cell-editor') ? target.closest('.live-table-preview :is(td, th)') : null
+  const cancel = () => { window.clearTimeout(gesture?.timer); gesture = undefined }
+
+  paper.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'touch' || !event.isPrimary) { cancel(); return }
+    const cell = previewCell(event.target)
+    if (!cell) return
+    cancel()
+    const timer = window.setTimeout(() => { swallowClick = cell.isConnected && showTableActions(cell) }, 450)
+    gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, timer }
+  })
+  paper.addEventListener('pointermove', event => {
+    // 滚动或拖动应取消长按。保持默认触控行为，让系统接管滚动。
+    if (gesture?.id === event.pointerId && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 10) cancel()
+  })
+  for (const type of ['pointerup', 'pointercancel'] as const) {
+    document.addEventListener(type, event => { if (gesture?.id === event.pointerId) cancel() }, true)
+  }
+  paper.addEventListener('contextmenu', event => {
+    const cell = previewCell(event.target)
+    if (!cell) return
+    event.preventDefault()
+    if (!gesture) swallowClick = showTableActions(cell)
+  })
+  // 长按松手时浏览器可能补发 click。只拦截本次手势，下一次触碰照常执行。
+  document.addEventListener('pointerdown', () => { swallowClick = false }, true)
+  document.addEventListener('click', event => {
+    if (!swallowClick || event.detail === 0) return
+    swallowClick = false
+    event.preventDefault()
+    event.stopPropagation()
+  }, true)
+}
+
 function showOutline() {
   const entries = editor.getOutline()
   if (!entries.length) { refresh('大纲为空'); return }
@@ -583,7 +645,8 @@ function showOutline() {
 }
 
 const formats: ReadonlyArray<readonly [EditorFormat, string]> = [
-  ['heading-1', '一级标题'], ['heading-2', '二级标题'], ['heading-3', '三级标题'],
+  ['paragraph', '普通段落'], ['heading-1', '一级标题'], ['heading-2', '二级标题'], ['heading-3', '三级标题'],
+  ['heading-4', '四级标题'], ['heading-5', '五级标题'], ['heading-6', '六级标题'],
   ['bold', '加粗'], ['italic', '斜体'], ['underline', '下划线'], ['strike', '删除线'],
   ['highlight', '高亮'], ['subscript', '下标'], ['superscript', '上标'], ['quote', '引用'],
   ['bullet-list', '无序列表'], ['ordered-list', '有序列表'],

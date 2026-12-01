@@ -312,7 +312,7 @@ async function verifyTitlebarResize(ports: Ports, scenario: Case) {
   await ports.action({ type: 'animations', enabled: true })
   await getCurrentWindow().setFocus()
   const sample = Array.from({ length: 82 }, (_, index) =>
-    `第 ${index + 1} 段。窗口改变尺寸时，实时编辑器的文字会随每帧可用宽度重新换行。 `.repeat(4))
+    `第 ${index + 1} 段。窗口改变尺寸时，实时编辑器的文字会随每帧可用宽度重新换行。 `.repeat(5))
   ports.editor.setMarkdown('# 实时放大验收\n\n' + sample.join('\n\n'))
   const paper = document.querySelector<HTMLElement>('.yy-paper')!
   const write = paper.querySelector<HTMLElement>('#write')!
@@ -323,7 +323,8 @@ async function verifyTitlebarResize(ports: Ports, scenario: Case) {
   }
   const bar = document.querySelector<HTMLElement>('.yy-topbar[data-tauri-drag-region]')
   check(bar, 'macOS 标题栏拖拽区域')
-  type NativeLayout = { contentSize: [number, number]; rootSize: [number, number]; webviewFrame: [number, number, number, number]; zoomed: boolean }
+  const textHeight = () => write.querySelector('.cm-line:not(.live-h1):not(.live-empty)')?.getBoundingClientRect().height ?? 0
+  type NativeLayout = { contentSize: [number, number]; rootSize: [number, number]; webviewFrame: [number, number, number, number]; zoomed: boolean; backgroundAlpha: number }
   const layout = async (holdWebviewSize = false) => {
     const view = await invoke<NativeLayout>('qa_titlebar', { holdWebviewSize })
     const body = document.querySelector<HTMLElement>('.yy-body')!.getBoundingClientRect()
@@ -349,9 +350,8 @@ async function verifyTitlebarResize(ports: Ports, scenario: Case) {
         return node.scrollHeight > node.clientHeight + 1 && (/^(auto|scroll)$/.test(overflow) ||
           (node === document.scrollingElement && overflow === 'visible'))
       }).map(node => node.className || node.tagName)
-      const paragraph = write.querySelector('.cm-line:not(.live-h1):not(.live-empty)')
       painted.push({ viewport: innerWidth, document: write.getBoundingClientRect().width, footer: document.querySelector('.yy-statusbar')!.getBoundingClientRect().bottom,
-        height: innerHeight, textHeight: paragraph?.getBoundingClientRect().height ?? 0, scrollbars: vertical })
+        height: innerHeight, textHeight: textHeight(), scrollbars: vertical })
     }
     for (let i = 0; i < 3; i++) {
       await wait(50)
@@ -360,6 +360,7 @@ async function verifyTitlebarResize(ports: Ports, scenario: Case) {
     return { samples, painted }
   }
   const start = await layout(true)
+  const startingTextHeight = textHeight()
   const maximized = await afterClick()
   if (scenario.captureTitlebar) {
     await mark('titlebar-expanded', { width: innerWidth, height: innerHeight })
@@ -393,9 +394,23 @@ async function verifyTitlebarResize(ports: Ports, scenario: Case) {
     check(samples.every(sample => sample.scrollbars.length === 1 && sample.scrollbars[0].includes('yy-paper')),
       '动画中正文保持单一纵向滚动容器')
   }
-  check(growing.some(sample => sample.textHeight !== maximized.painted[0].textHeight),
+  check(growing.some(sample => sample.textHeight !== startingTextHeight),
     '窗口到达终点前，段落已经随宽度重新换行')
+  const widthChanges = []
+  for (const delta of [-200, -80, -240, 0]) {
+    const width = lastRestored.rootSize[0] + delta
+    // 走普通 AppKit 尺寸变更路径，检验每次变宽时原生底层仍覆盖整个窗口。
+    const native = await invoke<NativeLayout>('qa_titlebar', { windowWidth: width })
+    check(close(native.webviewFrame[2], width) && native.backgroundAlpha === 1, 'WebView 宽度已同步，窗口背景不透明')
+    await frame()
+    await frame()
+    const sample = await layout()
+    check(close(sample.html[0], width) && close(sample.body[0], width) && close(sample.footer, sample.html[1]),
+      '网页正文和状态栏跟随当前窗口尺寸')
+    widthChanges.push(sample)
+  }
   return { start, maximized: lastMax, restored: lastRestored, firstMax, firstRestore,
+    widthChanges,
     intermediateWidths: { maximize: [...new Set(growing.map(sample => sample.viewport))], restore: [...new Set(shrinking.map(sample => sample.viewport))] } }
 }
 

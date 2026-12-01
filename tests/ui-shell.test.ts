@@ -62,6 +62,7 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
       const actions = []
       const modelRequests = []
       const nativeThemes = []
+      const nativeBackgrounds = []
       const imageReads = []
       const links = []
       const shell = mountShell(root, {
@@ -79,6 +80,7 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
           return [alpha, { id: 'beta-code', metadata: {} }, alpha]
         } : undefined,
         onWindowAppearance(theme) { nativeThemes.push(theme) },
+        onWindowBackground(color) { nativeBackgrounds.push(color) },
         dispatch(action) {
           actions.push(action)
           return window.__test?.dispatch?.(action)
@@ -91,7 +93,7 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
         onOpenLink: url => links.push(url),
       })
       editor.setMarkdown('# 页屿测试文档\\n\\n第一段正文。\\n\\n## 二级标题\\n\\n第二段正文。\\n')
-      window.__test = { shell, editor, actions, nativeThemes, builtinThemes, modelRequests, imageReads, links }
+      window.__test = { shell, editor, actions, nativeThemes, nativeBackgrounds, builtinThemes, modelRequests, imageReads, links }
     })()`)
   }
 
@@ -540,6 +542,7 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
     expect(lightBar.thumb).not.toBe(darkBar.thumb)
     expect(lightBar.track).toBe(darkBar.track)
     expect(await page.evaluate(() => (window as unknown as Record<string, any>).__test.nativeThemes)).toEqual(['dark', null])
+    expect(await page.evaluate('window.__test.nativeBackgrounds.slice(-2)')).toEqual([[24, 26, 32], [255, 255, 255]])
     expect(await page.locator('html').getAttribute('data-inkletter-appearance')).toBe('light')
     expect(await page.locator('.yy-left-panel').evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgb(255, 255, 255)')
     expect(await paper.evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgb(255, 255, 255)')
@@ -766,6 +769,168 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
     expect(dispatched).toContainEqual({ type: 'theme-import' })
   })
 
+  it('从桌面快捷键插入表格，Tab 续行且中文输入法组合不会触发行操作', async () => {
+    await mountTestHarness()
+    const mac = await page.evaluate(() => /mac/i.test(navigator.platform))
+    const mod = mac ? 'Meta' : 'Control'
+    const markdown = () => page.evaluate<string>('window.__test.editor.getMarkdown()')
+    await page.evaluate(`(() => {
+      const test = window.__test
+      test.dispatch = action => { if (action.type === 'format') test.editor.format(action.format) }
+      test.editor.setMarkdown('小节')
+      test.editor.focus()
+    })()`)
+    await page.keyboard.press(`${mod}+4`)
+    expect(await markdown()).toBe('#### 小节')
+    await page.keyboard.press(`${mod}+0`)
+    expect(await markdown()).toBe('小节')
+    await page.evaluate('window.__test.editor.setMarkdown(""); window.__test.editor.focus()')
+    await page.keyboard.press(mac ? 'Meta+Alt+T' : 'Control+T')
+    const table = page.locator('#write table')
+    const cellEditor = table.locator('.live-cell-editor .cm-content')
+    await cellEditor.waitFor()
+    await page.keyboard.insertText('名称')
+    await page.keyboard.press('Tab')
+    await page.keyboard.insertText('状态')
+    await page.keyboard.press('Shift+Tab')
+    expect(await cellEditor.innerText()).toBe('名称')
+    await table.locator('td').last().click()
+    const before = await markdown()
+    await cellEditor.dispatchEvent('keydown', { key: 'Enter', isComposing: true, metaKey: mac, ctrlKey: !mac, bubbles: true })
+    expect(await markdown()).toBe(before)
+    await page.keyboard.press('Tab')
+    await table.locator('tbody tr').nth(1).locator('td').first().locator('.live-cell-editor').waitFor()
+    await page.keyboard.insertText('新行')
+    expect(await markdown()).toContain('| 新行 |  |')
+    await page.keyboard.press(`${mod}+Shift+Backspace`)
+    await expect.poll(markdown).toBe(before)
+    await page.evaluate('window.__test.editor.setMode("source"); window.__test.editor.undo()')
+    expect(await markdown()).toContain('| 新行 |  |')
+  })
+
+  it('从表格右键菜单和键盘操作行列，保留对齐、隐藏数据、转义和混合换行', async () => {
+    await mountTestHarness()
+    const source = '# 前文\r\n\r\n| 名称 | 状态 |\r\n| :--- | ---: |\n| A\\|B | 先 | 原样保留 |\r\n| 后 | 完成 |\n\n后文'
+    const markdown = () => page.evaluate<string>('window.__test.editor.getMarkdown()')
+    await page.evaluate(value => (window as any).__test.editor.setMarkdown(value), source)
+    const table = page.locator('#write table')
+    const active = table.locator('.live-cell-editor .cm-content')
+    const menu = page.getByRole('menu', { name: '文档编辑操作' })
+    const submenu = page.getByRole('menu', { name: '表格', exact: true })
+    const tableTrigger = menu.getByRole('menuitem', { name: '表格', exact: true })
+    async function tableMenu(cell: Locator) {
+      await cell.click({ button: 'right' })
+      await tableTrigger.hover()
+      await submenu.waitFor()
+    }
+    const command = (label: string) => submenu.getByRole('menuitem', { name: label })
+
+    await table.getByRole('cell', { name: '先', exact: true }).click()
+    const gap = await table.evaluate(element => {
+      const rect = element.getBoundingClientRect()
+      const block = element.closest('.live-table-preview')!.getBoundingClientRect()
+      return { x: rect.left + 2, y: (rect.bottom + block.bottom) / 2 }
+    })
+    await page.mouse.click(gap.x, gap.y)
+    const blank = source.indexOf('\n\n后文') + 1
+    await expect.poll(() => page.evaluate('window.__test.editor.getSelection()')).toEqual({ anchor: blank, head: blank })
+    await page.keyboard.insertText('继续写')
+    expect(await markdown()).toBe(source.replace('\n\n后文', '\n继续写\n后文'))
+    await page.evaluate('window.__test.editor.undo()')
+    expect(await markdown()).toBe(source)
+
+    await tableMenu(table.locator('th').first())
+    expect(await menu.isVisible()).toBe(true)
+    expect(await tableTrigger.getAttribute('aria-expanded')).toBe('true')
+    const root = (await menu.boundingBox())!
+    const panel = (await submenu.boundingBox())!
+    expect(panel.x).toBeGreaterThanOrEqual(root.x + root.width - 2)
+    await command('左侧插入列').hover()
+    await expect.poll(() => submenu.isVisible()).toBe(true)
+    expect(await command('删除行').isDisabled()).toBe(true)
+    expect(await command('上方插入行').isDisabled()).toBe(true)
+    expect(await command('下方插入行').locator('kbd').innerText()).toMatch(/⌘Enter|Ctrl\+Enter/)
+    await command('左侧插入列').click()
+    await active.waitFor()
+    expect(await table.locator('th').count()).toBe(3)
+    expect(await markdown()).toContain('| --- | :--- | ---: |\n|  | A\\|B | 先 | 原样保留 |')
+    await tableMenu(active)
+    await command('删除列').click()
+    await expect.poll(markdown).toBe(source)
+
+    await table.getByRole('cell', { name: '先', exact: true }).click()
+    await page.keyboard.press('Alt+ArrowLeft')
+    await active.waitFor()
+    const reordered = source.replace('| 名称 | 状态 |', '| 状态 | 名称 |').replace('| :--- | ---: |', '| ---: | :--- |')
+      .replace('| A\\|B | 先 |', '| 先 | A\\|B |').replace('| 后 | 完成 |', '| 完成 | 后 |')
+    expect(await markdown()).toBe(reordered)
+    await page.keyboard.press('Alt+ArrowDown')
+    await active.waitFor()
+    expect(await markdown()).toBe(reordered.replace('| 先 | A\\|B | 原样保留 |\r\n| 完成 | 后 |', '| 完成 | 后 |\r\n| 先 | A\\|B | 原样保留 |'))
+
+    const mod = await page.evaluate(() => /mac/i.test(navigator.platform) ? 'Meta' : 'Control')
+    await page.keyboard.press(`${mod}+Enter`)
+    await table.locator('tbody tr').nth(2).locator('.live-cell-editor').waitFor()
+    expect(await markdown()).toContain('| 先 | A\\|B | 原样保留 |\r\n|  |  |\n\n后文')
+
+    await tableMenu(table.getByRole('columnheader', { name: '状态' }))
+    await command('格式化表格源码').click()
+    await active.waitFor()
+    const formatted = await markdown()
+    expect(formatted).toMatch(/\| -+: \| :-+ \|\n/)
+    expect(formatted).toContain('A\\|B')
+    expect(formatted).toContain('原样保留')
+    await page.evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async text => { window.__test.copiedTable = text }
+    } })`)
+    await tableMenu(active)
+    await command('复制表格').click()
+    expect(await page.evaluate('window.__test.copiedTable')).toBe(formatted.slice('# 前文\r\n\r\n'.length, -'\n\n后文'.length))
+    await tableMenu(table.getByRole('cell', { name: '完成', exact: true }))
+    await command('删除表格').click()
+    expect(await markdown()).toBe('# 前文\r\n\r\n\n\n后文')
+    await page.evaluate('window.__test.editor.undo()')
+    expect(await markdown()).toBe(formatted)
+    await table.waitFor()
+
+    // 整表入口只在悬停或键盘聚焦时显示，点击后的选区排除相邻段落。
+    await page.mouse.move(10, 80)
+    const handle = page.getByRole('button', { name: '选中整张表格并打开操作' })
+    expect(await handle.evaluate(element => getComputedStyle(element).opacity)).toBe('0')
+    await table.getByRole('columnheader', { name: '状态' }).hover()
+    expect(await handle.evaluate(element => getComputedStyle(element).opacity)).toBe('1')
+    await handle.click()
+    expect(await menu.getByRole('menuitem', { name: '编辑单元格' }).isVisible()).toBe(true)
+    expect(await tableTrigger.getAttribute('aria-expanded')).toBe('false')
+    expect(await submenu.isVisible()).toBe(false)
+    await tableTrigger.hover()
+    expect(await tableTrigger.getAttribute('aria-expanded')).toBe('true')
+    expect(await command('复制表格').isVisible()).toBe(true)
+    expect(await command('格式化表格源码').isVisible()).toBe(true)
+    expect(await command('删除表格').isVisible()).toBe(true)
+    expect(await page.evaluate('window.__test.editor.getSelection()')).toEqual({
+      anchor: '# 前文\r\n\r\n'.length, head: formatted.length - '\n\n后文'.length,
+    })
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'hidden' })
+
+    const { width, height } = page.viewportSize()!
+    await table.getByRole('cell', { name: '完成', exact: true }).evaluate((cell, { width, height }) =>
+      cell.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: width - 10, clientY: height - 10 })), { width, height })
+    await tableTrigger.hover()
+    const rightRoot = (await menu.boundingBox())!
+    const leftPanel = (await submenu.boundingBox())!
+    expect(leftPanel.x + leftPanel.width).toBeLessThanOrEqual(rightRoot.x + 2)
+    expect(leftPanel.y + leftPanel.height).toBeLessThanOrEqual(height)
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await page.evaluate('window.__test.editor.setPresentation({ focus: false, typewriter: false, spellcheck: false, readonly: true })')
+    await tableMenu(table.getByRole('cell', { name: '完成', exact: true }))
+    expect(await command('删除表格').isDisabled()).toBe(true)
+    expect(await command('复制表格').isEnabled()).toBe(true)
+  })
+
   it('通过文件树和快速打开预览图片，实时图片与链接原文可以就地编辑', async () => {
     await mountTestHarness()
     const source = '![界面截图](diagram.png)\r\n\r\n[使用指南][guide]\n\n[guide]: https://example.test/guide\r\n\r\n普通段落'
@@ -826,8 +991,16 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
       editor.select({ anchor: start, head: start + '普通段落'.length })
     })
     await editable.press('Shift+F10')
-    await menu.getByRole('menuitem', { name: '行内样式' }).click()
-    await menu.getByRole('menuitem', { name: '加粗' }).click()
+    const inline = menu.getByRole('menuitem', { name: '行内样式' })
+    const styles = page.getByRole('menu', { name: '行内样式', exact: true })
+    await inline.press('ArrowRight')
+    const bold = styles.getByRole('menuitem', { name: '加粗' })
+    await expect.poll(() => bold.evaluate(element => document.activeElement === element)).toBe(true)
+    await bold.press('ArrowLeft')
+    expect(await styles.isVisible()).toBe(false)
+    expect(await inline.evaluate(element => document.activeElement === element)).toBe(true)
+    await inline.click()
+    await bold.click()
     expect(await page.evaluate('window.__test.editor.getMarkdown()')).toBe(revised.replace('普通段落', '**普通段落**'))
     await editable.press('Shift+F10')
     await menu.getByRole('menuitem', { name: '撤销' }).click()
@@ -2806,7 +2979,47 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
       await phone.getByRole('button', { name: '实时', exact: true }).tap()
       await table.waitFor()
       await phone.getByRole('button', { name: '撤销', exact: true }).tap()
-      await table.getByRole('cell', { name: '就绪', exact: true }).waitFor()
+      const originalCell = table.getByRole('cell', { name: '就绪', exact: true })
+      await originalCell.waitFor()
+
+      const operations = phone.getByRole('region', { name: '表格操作', exact: true })
+      const touch = { pointerType: 'touch', isPrimary: true, pointerId: 1, clientX: 100, clientY: 180 }
+      const pointer = (cell: Locator, type: string, clientY = touch.clientY) => cell.evaluate(
+        (element, { type, touch }) => element.dispatchEvent(new PointerEvent(type, { ...touch, bubbles: true })),
+        { type, touch: { ...touch, clientY } })
+      await pointer(originalCell, 'pointerdown')
+      await pointer(originalCell, 'pointermove', 210)
+      await operations.waitFor({ state: 'visible', timeout: 550 }).then(
+        () => { throw new Error('滑动单元格时打开了长按菜单') },
+        error => { if (error.name !== 'TimeoutError') throw error })
+      await pointer(originalCell, 'pointerup')
+
+      async function longPress(cell: Locator) {
+        await pointer(cell, 'pointerdown')
+        await operations.waitFor()
+        await phone.evaluate(touch => document.dispatchEvent(new PointerEvent('pointerup', touch)), touch)
+      }
+      await longPress(originalCell)
+      expect(await operations.getByRole('button', { name: '选中整张表格' }).isVisible()).toBe(true)
+      expect(await operations.getByRole('button', { name: '删除表格' }).isVisible()).toBe(true)
+      expect(await operations.getByRole('button', { name: '上移该行' }).isDisabled()).toBe(true)
+      await operations.getByRole('button', { name: '右侧插入列' }).tap()
+      await table.getByRole('row').last().getByRole('cell').nth(2).waitFor()
+      await phone.getByRole('button', { name: '保存文档' }).tap()
+      const expanded = markdown.replace('| 项目 | 状态 |', '| 项目 | 状态 |  |')
+        .replace('| :--- | ---: |', '| :--- | ---: | --- |').replace('| **原值** | 就绪 |', '| **原值** | 就绪 |  |')
+      await expect.poll(() => phone.evaluate('window.__tableWrites[0]')).toMatchObject({ text: expanded, bom: true })
+      await phone.getByRole('button', { name: '撤销', exact: true }).tap()
+      await expect.poll(() => table.getByRole('row').last().getByRole('cell').count()).toBe(2)
+      await longPress(originalCell)
+      await operations.getByRole('button', { name: '选中整张表格' }).tap()
+      // CodeMirror 选区覆盖的是整块表格组件，用编辑器复制载荷核对实际 Markdown 范围。
+      const selection = await phone.locator('#write .cm-content').first().evaluate(element => {
+        const clipboardData = new DataTransfer()
+        element.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData }))
+        return clipboardData.getData('text/plain')
+      })
+      expect(selection).toBe(markdown.slice(markdown.indexOf('| 项目'), -1))
     } finally {
       await phone.close()
     }

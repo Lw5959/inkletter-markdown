@@ -9,6 +9,7 @@ import type {
   ShellAction,
   ShellActions,
   ShellState,
+  TableOperation,
   Suggestion,
   Theme,
   TitlebarView,
@@ -21,7 +22,7 @@ import { ModalManager } from './dialogs'
 import { openDesktopWindow } from './desktop-window'
 import { bindEditorMenu } from './editor-menu'
 import { FindBar } from './find-bar'
-import { el, isEditableFormElement } from './helpers'
+import { copyTextToClipboard, el, isEditableFormElement } from './helpers'
 import { icons } from './icons'
 import { showImagePreview } from './image-preview'
 import { LeftPanel, type LeftTab } from './left-panel'
@@ -64,9 +65,18 @@ const FORMAT_COMMANDS: Partial<Record<ShortcutCommandId, EditorFormat>> = {
   'format.strike': 'strike',
   'format.inlineCode': 'inline-code',
   'format.link': 'link',
+  'format.image': 'image',
+  'format.paragraph': 'paragraph',
   'format.heading1': 'heading-1',
   'format.heading2': 'heading-2',
   'format.heading3': 'heading-3',
+  'format.heading4': 'heading-4',
+  'format.heading5': 'heading-5',
+  'format.heading6': 'heading-6',
+  'format.orderedList': 'ordered-list',
+  'format.bulletList': 'bullet-list',
+  'format.table': 'table',
+  'format.clear': 'clear',
   'format.quote': 'quote',
   'format.codeBlock': 'code-block',
 }
@@ -394,7 +404,7 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
     },
   })
   bindEditorMenu(paperEl, {
-    editor: () => actions.getEditor?.(), dispatch,
+    editor: () => actions.getEditor?.(), dispatch, shortcuts,
     formatting: () => menuBar.editorFormatCommands(), find: openFind,
     preview: (name, src) => showImagePreview(modals, name, async () => src),
     addToAi() {
@@ -701,9 +711,30 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
       case 'edit.pastePlain':
         dispatch({ type: 'paste-plain' })
         break
+      case 'edit.copyMarkdown':
+        dispatch({ type: 'copy-markdown' })
+        break
       case 'settings.shortcuts':
         openShortcuts()
         break
+    }
+  }
+
+  const onTableKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !(event.target instanceof Element)) return
+    if (!editorHost.contains(event.target) || !event.target.closest('.live-table-preview') || modals.isOpen || document.querySelector('dialog[open]')) return
+    const tab = event.key === 'Tab' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
+    const matched = shortcuts.match(event, false, isMac, true)
+    if (!matched && !tab) return
+    const table = actions.getEditor?.().tableAt(event.target)
+    if (!table || (!matched && !table.lastCell)) return
+    // CodeMirror 也有 Alt+方向键和 Mod+Enter。只在表格内优先执行表格命令。
+    event.preventDefault()
+    event.stopPropagation()
+    if (matched?.id === 'table.copy') {
+      void copyTextToClipboard(table.markdown).then(ok => showNotice(ok ? '已复制表格' : '复制失败，请重试'))
+    } else if (!event.repeat) {
+      table.run(matched ? matched.id.slice('table.'.length) as TableOperation : 'row-below', tab && !matched)
     }
   }
 
@@ -730,10 +761,14 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
   }
 
   window.addEventListener('keydown', onWindowKeyDown)
+  editorHost.addEventListener('keydown', onTableKeyDown, true)
 
   syncLayout()
   applyState(state)
-  const appearance = createAppearance(paperEl, actions.onWindowAppearance)
+  const appearance = createAppearance(paperEl, {
+    updateNative: actions.onWindowAppearance,
+    updateBackground: actions.onWindowBackground,
+  })
 
   return {
     editorHost,
@@ -810,6 +845,7 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
       closeContextMenu(document)
       if (noticeTimer) clearTimeout(noticeTimer)
       window.removeEventListener('keydown', onWindowKeyDown)
+      editorHost.removeEventListener('keydown', onTableKeyDown, true)
       appearance.destroy()
       shortcuts.destroy()
       menuBar.destroy()

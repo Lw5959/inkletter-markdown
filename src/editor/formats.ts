@@ -7,7 +7,8 @@ const inline = {
 } as const
 
 const prefixes = {
-  'heading-1': '# ', 'heading-2': '## ', 'heading-3': '### ', quote: '> ',
+  paragraph: '', 'heading-1': '# ', 'heading-2': '## ', 'heading-3': '### ',
+  'heading-4': '#### ', 'heading-5': '##### ', 'heading-6': '###### ', quote: '> ',
   'bullet-list': '- ', 'ordered-list': '1. ', task: '- [ ] ',
 } as const
 
@@ -58,7 +59,7 @@ export function applyFormat(kind: EditorFormat, value: string, eol: string) {
     const prefix = prefixes[kind as keyof typeof prefixes]
     const text = value.split(/(\r\n|\r|\n)/).map((line, i) => {
       if (i % 2) return line
-      if (kind.startsWith('heading-')) return prefix + line.replace(/^ {0,3}#{1,6}(?:[ \t]+|$)/, '')
+      if (kind === 'paragraph' || kind.startsWith('heading-')) return prefix + line.replace(/^ {0,3}#{1,6}(?:[ \t]+|$)/, '')
       if (kind === 'quote') return prefix + line
       const [, indent, tail] = /^([ \t]*)([\s\S]*)$/.exec(line)!
       return indent + prefix + tail.replace(/^(?:[-+*]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/, '')
@@ -68,7 +69,7 @@ export function applyFormat(kind: EditorFormat, value: string, eol: string) {
 
   const fence = ticks(value, 3)
   const [before, body, after] = {
-    'table': ['', '| 标题 | 标题 |\n| --- | --- |\n| 内容 | 内容 |', ''],
+    'table': ['', '|  |  |\n| --- | --- |\n|  |  |', ''],
     'code-block': [fence + '\n', value, '\n' + fence],
     math: ['$$\n', value || 'x^2', '\n$$'],
     mermaid: [fence + 'mermaid\n', value || 'flowchart TD\n  A --> B', '\n' + fence],
@@ -80,6 +81,7 @@ export function applyFormat(kind: EditorFormat, value: string, eol: string) {
   const prefix = before.replace(/\n/g, eol)
   const content = kind === 'code-block' || (value && (kind === 'math' || kind === 'mermaid' || kind === 'footnote' || kind === 'clear'))
     ? body : body.replace(/\n/g, eol)
+  if (kind === 'table') return { text: content, start: 2, end: 2 }
   return { text: prefix + content + after.replace(/\n/g, eol), start: prefix.length, end: prefix.length + content.length }
 }
 

@@ -102,6 +102,11 @@
   padding-right: calc(var(--yy-safe-right) + clamp(18px, 5vw, 40px));
 }
 .yy-mobile .cm-content { min-height: 1.5em; }
+.yy-mobile .live-table-preview :is(td, th):not(:has(.live-cell-editor)) {
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.yy-mobile .yy-mobile-row:disabled { opacity: .45; }
 .yy-mobile .live-diagram-preview[tabindex]::after {
   content: attr(aria-label);
   display: grid;
