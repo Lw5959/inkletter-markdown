@@ -1,18 +1,19 @@
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
-import { dirname, join } from '@tauri-apps/api/path'
-import type { Editor, ExportFormat, ImageMode, MarketPlugin, OutlineEntry, PluginCatalog, PluginInfo, ShellAction, ShellState, Theme, TitlebarMaterial, TitlebarView, WorkspaceEntry } from './contracts'
+import { dirname, join, resolve as resolvePath } from '@tauri-apps/api/path'
+import type { DocumentPosition, Editor, EditorMode, ExportFormat, ImageMode, MarketPlugin, OutlineEntry, PluginCatalog, PluginInfo, ShellAction, ShellState, Theme, TitlebarMaterial, TitlebarView, WorkspaceEntry } from './contracts'
 import { createEditor, renderMarkdown } from './editor'
 import { mountShell } from './ui'
 import { copyTextToClipboard } from './ui/helpers'
 import { detectMac } from './ui/shortcuts'
 import { ask, Channel, invoke, native, open, reason, save } from './native'
-import type { FileSnapshot, LocalMcp, Preferences, Recovery } from './native'
+import type { FileSnapshot, LocalMcp, Preferences, Recovery, SessionDocument } from './native'
 import { choose, readSetting, reviewChanges } from './dialogs'
 import { find, interval, lineOffset } from './document-tools'
+import { browseHistory, keepCurrentVersion } from './document-history'
 import { exportHtml, formatExtensions, print, visual } from './export'
-import { assetPath, imageLinks, insertImages, localImage, planImageCollection, resolveImage } from './images'
+import { assetPath, imageLinks, insertImages, localImage, planImageCollection, relativeReferences, relativeResource, resolveImage, rewriteReferences } from './images'
 import type { Relocated } from './images'
 import { importTheme } from './themes'
 import { builtinThemes } from './builtin-themes'
@@ -81,6 +82,15 @@ let statsBusy = false
 let statsPending = false
 let stagedImageMoves = new Set<string>()
 const images = new Map<string, Promise<string>>()
+type DesktopTab = {
+  path: string | null; title: string; file: FileSnapshot | null; recovery: Recovery | null
+  draft: Recovery | null; position: DocumentPosition; mode: EditorMode; readonly: boolean
+  conflict: typeof diskConflict; moves: Set<string>; restore: () => void
+}
+const inactiveTabs = new Map<number, DesktopTab>()
+let activeTab = 1
+let nextTab = 1
+let restoringSession = false
 const state: ShellState = {
   title: '未命名.md', path: null, dirty: false, mode: 'live', detail: '',
   words: 0, characters: 0, line: 1, column: 1, workspace: null, autosave: defaults.autosave,
@@ -118,11 +128,15 @@ const editor: Editor = createEditor(shell.editorHost, {
   onChange,
   onSelectionChange: () => {
     if (!statsTimer && !switching) statsTimer = window.setTimeout(updateCounters, 280)
+    if (!switching && settings.restoreSession && !state.dirty) scheduleCheckpoint()
   },
   onAssetPaste: async file => { await act({ type: 'image-import', files: [file] }) },
   resolveImage: renderedImage,
   onOpenLink: url => { void visit(url).catch(error => update(reason(error))) },
 })
+shell.editorHost.closest('.yy-paper')?.addEventListener('scroll', () => {
+  if (!switching && settings.restoreSession && !state.dirty) scheduleCheckpoint()
+}, { passive: true })
 editor.setPresentation(state.presentation)
 shell.setState(state)
 editor.focus()
@@ -152,6 +166,12 @@ stats.onerror = stats.onmessageerror = () => {
 
 
 function update(detail?: string) {
+  state.restoreSession = settings.restoreSession
+  state.activeDocumentTab = activeTab
+  state.documentTabs = state.path || state.dirty || inactiveTabs.size
+    ? [{ id: activeTab, title: state.title, path: state.path, dirty: state.dirty },
+      ...[...inactiveTabs].map(([id, tab]) => ({ id, title: tab.title, path: tab.path, dirty: !!tab.draft }))].sort((a, b) => a.id - b.id)
+    : []
   if (detail !== undefined) state.detail = detail
   shell.setState(state)
 }
@@ -172,12 +192,16 @@ function onChange() {
     void syncWindow()
     update('未保存')
   }
-  window.clearTimeout(checkpointTimer)
-  checkpointTimer = window.setTimeout(() => { void checkpoint() }, 380)
+  scheduleCheckpoint()
   scheduleAutosave()
   // 连续录入时优先呈现按键结果，短暂停下再把整份文档交给统计线程。
   window.clearTimeout(statsTimer)
   statsTimer = window.setTimeout(updateCounters, 280)
+}
+
+function scheduleCheckpoint() {
+  window.clearTimeout(checkpointTimer)
+  checkpointTimer = window.setTimeout(() => { void checkpoint() }, 380)
 }
 
 function updateCounters() {
@@ -202,8 +226,26 @@ function scheduleAutosave() {
   }
 }
 
+function currentDraft(): Recovery | null {
+  if (!state.dirty) return null
+  return { path: state.path, text: text(), title: state.title, bom: file?.bom ?? recoveryBase?.bom ?? false,
+    baseVersion: file?.version ?? recoveryBase?.baseVersion ?? null, mode: state.mode, ...editor.getPosition() }
+}
+
+async function writeSession() {
+  if (restoringSession || !settings.restoreSession || getCurrentWebviewWindow().label !== 'main') return
+  const savedTabs: SessionDocument[] = []
+  for (const tab of inactiveTabs.values()) {
+    if (tab.path) savedTabs.push({ path: tab.path, position: tab.position, mode: tab.mode })
+  }
+  if (state.path) savedTabs.push({ path: state.path, position: editor.getPosition(), mode: state.mode })
+  settings.desktopSession = { workspace: state.workspace, tabs: savedTabs, active: state.path }
+  await persist()
+}
+
 function checkpoint() {
   window.clearTimeout(checkpointTimer)
+  if (restoringSession) return Promise.resolve()
   const current = text()
   const saved = file?.text ?? ''
   const dirty = state.dirty && (current !== saved || !!recoveryBase)
@@ -212,11 +254,11 @@ function checkpoint() {
     void syncWindow()
     update('已恢复到保存版本')
   }
-  const draft = dirty ? {
-    path: state.path, text: current, title: state.title, bom: file?.bom ?? recoveryBase?.bom ?? false,
-    baseVersion: file?.version ?? recoveryBase?.baseVersion ?? null, mode: state.mode, ...editor.getSelection(),
-  } : null
+  const drafts = [currentDraft(), ...[...inactiveTabs.values()].map(tab => tab.draft)].filter(draft => draft !== null)
+  const [first, ...others] = drafts
+  const draft = first ? { ...first, others } : null
   recoveryQueue = recoveryQueue.catch(() => {}).then(() => native.checkpoint(draft))
+    .then(writeSession)
   return recoveryQueue.catch(error => update('恢复草稿写入失败：' + reason(error)))
 }
 
@@ -232,12 +274,16 @@ function persist() {
 }
 
 function syncWindow() {
-  const { path, dirty } = state
-  windowStateQueue = windowStateQueue.catch(() => {}).then(() => invoke<void>('document_window_state', { path, dirty }))
+  const { path } = state
+  const tabs = [...inactiveTabs.values()]
+  const dirty = state.dirty || tabs.some(tab => !!tab.draft)
+  windowStateQueue = windowStateQueue.catch(() => {}).then(() => invoke<void>('document_window_state', {
+    path, dirty, tabs: tabs.flatMap(tab => tab.path ? [tab.path] : []),
+  }))
   return windowStateQueue.catch(error => update(reason(error)))
 }
 
-function setDocument(value: FileSnapshot | null, draft: Recovery | null = null) {
+function setDocument(value: FileSnapshot | null, draft: Recovery | null = null, tab?: DesktopTab) {
   switching = true
   window.clearTimeout(checkpointTimer)
   window.clearTimeout(autoSaveTimer)
@@ -249,28 +295,75 @@ function setDocument(value: FileSnapshot | null, draft: Recovery | null = null) 
   outlineKey = ''
   shell.setOutline([])
   recoveryBase = draft
-  diskConflict = draft?.path && (value?.version ?? null) !== draft.baseVersion ? value?.version ?? null : undefined
-  stagedImageMoves = new Set()
-  state.path = draft?.path ?? value?.path ?? null
-  state.title = draft?.title ?? value?.name ?? '未命名.md'
-  state.dirty = !!draft
-  state.presentation.readonly = false
+  diskConflict = tab ? tab.conflict : draft?.path && (value?.version ?? null) !== draft.baseVersion ? value?.version ?? null : undefined
+  stagedImageMoves = tab?.moves ?? new Set()
+  state.path = tab ? tab.path : draft?.path ?? value?.path ?? null
+  state.title = tab?.title ?? draft?.title ?? value?.name ?? '未命名.md'
+  state.dirty = tab ? !!tab.draft : !!draft
+  state.presentation.readonly = tab?.readonly ?? false
   editor.setPresentation(state.presentation)
-  state.mode = draft?.mode ?? state.mode
+  state.mode = tab?.mode ?? draft?.mode ?? state.mode
   images.clear()
-  editor.setMarkdown(draft?.text ?? value?.text ?? '')
   editor.setMode(state.mode)
-  if (draft) {
-    const length = draft.text.length
-    editor.select({ anchor: Math.min(draft.anchor, length), head: Math.min(draft.head, length) })
+  if (tab) tab.restore()
+  else {
+    editor.setMarkdown(draft?.text ?? value?.text ?? '')
+    if (draft) {
+      const length = draft.text.length
+      editor.restorePosition({ anchor: Math.min(draft.anchor, length), head: Math.min(draft.head, length), scroll: draft.scroll ?? 0 })
+    }
   }
   switching = false
   void syncWindow()
   writing.clearContext()
   writing.review(null)
-  update(draft ? '已恢复未保存草稿' : value ? '已打开' : '新文档')
+  update(tab ? tab.draft ? '未保存' : '已打开' : draft ? '已恢复未保存草稿' : value ? '已打开' : '新文档')
   updateCounters()
   editor.focus()
+}
+
+function captureTab() {
+  if (!state.path && !state.dirty && !inactiveTabs.size) return
+  inactiveTabs.set(activeTab, {
+    path: state.path, title: state.title, file, recovery: recoveryBase, draft: currentDraft(), position: editor.getPosition(),
+    mode: state.mode, readonly: !!state.presentation.readonly, conflict: diskConflict, moves: stagedImageMoves, restore: editor.captureBuffer(),
+  })
+}
+
+async function activateTab(id: number, keepCurrent = true) {
+  if (saving) await saving.catch(() => false)
+  const tab = inactiveTabs.get(id)
+  if (!tab) return
+  inactiveTabs.delete(id)
+  if (keepCurrent) captureTab()
+  activeTab = id
+  setDocument(tab.file, tab.recovery, tab)
+  scheduleAutosave()
+  await checkpoint()
+}
+
+async function closeTab(id: number) {
+  if (id !== activeTab) await activateTab(id)
+  if (id !== activeTab || !await canLeave()) return
+  const next = [...inactiveTabs.keys()].sort((a, b) => a - b).at(-1)
+  if (next !== undefined) await activateTab(next, false)
+  else {
+    activeTab = ++nextTab
+    setDocument(null)
+    await checkpoint()
+  }
+}
+
+async function canCloseWindow() {
+  const original = activeTab
+  if (!await canLeave()) return false
+  const dirtyTabs = [...inactiveTabs].filter(([, tab]) => tab.draft).map(([id]) => id)
+  for (const id of dirtyTabs) {
+    await activateTab(id)
+    if (!await canLeave()) return false
+  }
+  if (activeTab !== original) await activateTab(original)
+  return true
 }
 
 async function canLeave() {
@@ -291,16 +384,13 @@ async function confirmDiscard(title: string) {
   ]) === 'discard'
 }
 
-async function openPaths(paths: string[], line?: number, reuse = !state.path && !state.dirty) {
-  await syncWindow()
-  await invoke('document_windows_open', { paths, line, reuse })
-  await loadWindowRequest()
+async function openPaths(paths: string[]) {
+  for (const path of paths) await openPath(path)
 }
 
 async function openPath(path: string, line?: number, newWindow = true) {
   if (!newWindow) return loadPath(path, line, true)
-  await openPaths([path], line)
-  return true
+  return loadPath(path, line)
 }
 
 async function openRecent(path: string) {
@@ -334,17 +424,23 @@ async function loadPath(path: string, line: number | undefined, replace = false)
       editor.focus()
       return true
     }
-    const started = revision
+    if (saving) await saving.catch(() => false)
     const value = await native.read(path)
-    // 等待读盘时用户仍可能在空白窗口输入。此时另开窗口保留当前草稿。
-    if (!replace && (state.dirty || state.path || started !== revision)) {
-      await syncWindow()
-      await invoke('document_windows_open', { paths: [value.path], line, reuse: false })
-      return true
+    if (!replace) {
+      const existing = [...inactiveTabs.entries()].find(([, tab]) => tab.path === value.path)
+      if (existing) await activateTab(existing[0])
+      else if (value.path !== state.path) {
+        captureTab()
+        activeTab = ++nextTab
+        setDocument(value)
+      }
+    } else {
+      setDocument(value)
     }
-    setDocument(value)
-    const offset = lineOffset(value.text, line ?? 1)
-    editor.select({ anchor: offset, head: offset })
+    if (line) {
+      const offset = lineOffset(text(), line)
+      editor.select({ anchor: offset, head: offset })
+    }
     await checkpoint()
     settings.recent = await native.recent(value.path) ?? settings.recent
     return true
@@ -387,18 +483,16 @@ async function writeFile(as: boolean, silently: boolean) {
     if (silently) return false
     path = await save({ defaultPath: oldPath ?? state.title, filters: [markdownFilter] })
     if (!path || id !== documentId) return false
+    if ([...inactiveTabs.values()].some(tab => tab.path === path)) throw new Error('目标文档已在另一标签页打开，请先关闭对应标签页')
     if (path !== oldPath) expected = await native.version(path)
   }
-  const current = text()
   const bom = file?.bom ?? recoveryBase?.bom ?? false
   if (diskConflict !== undefined && path === oldPath) {
     if (silently) return false
-    return resolveConflict(path, current, bom)
+    return resolveConflict(path, text(), bom)
   }
   try {
-    const saved = await native.write(path, current, bom, expected)
-    await afterSave(saved, id, current)
-    return true
+    return await saveTo(path, expected, oldPath, bom, id)
   } catch (error) {
     if ((error as { kind?: string })?.kind !== 'conflict') throw error
     if (path !== oldPath) {
@@ -407,9 +501,56 @@ async function writeFile(as: boolean, silently: boolean) {
     }
     diskConflict = await native.version(path)
     update('磁盘文件有变化，保存时可处理冲突')
-    if (!silently) return resolveConflict(path, current, bom)
+    if (!silently) return resolveConflict(path, text(), bom)
     return false
   }
+}
+
+async function saveTo(path: string, expected: string | null, source: string | null, bom: boolean, id: number) {
+  const sourceDir = source && path !== source && await dirname(source)
+  const targetDir = sourceDir && await dirname(path)
+  const moved = sourceDir && targetDir && sourceDir !== targetDir
+  const links = moved ? relativeReferences(text()) : []
+  if (links.length && source && sourceDir && targetDir) {
+    const images = links.filter(link => link.image).length
+    const action = await choose('保留本地引用', `另存位置变更，文档含 ${links.length} 个相对引用。`, [
+      { value: 'cancel', label: '取消', autofocus: true },
+      ...(images ? [{ value: 'copy', label: '复制图片到新位置' }] : []),
+      { value: 'keep', label: '继续使用原引用', primary: true },
+    ])
+    if ((action !== 'copy' && action !== 'keep') || id !== documentId) return false
+    // 资源处理与保存使用同一份正文，完成前避免编辑导致新旧路径混用。
+    editor.setPresentation({ ...state.presentation, readonly: true })
+    try {
+      const original = text()
+      const references = relativeReferences(original)
+      const converted: string[] = []
+      const copied = new Map<string, string>()
+      for (const link of references) {
+        if (action === 'copy' && link.image) {
+          let result = copied.get(link.path)
+          if (!result) {
+            result = (await invoke<Relocated>('image_copy_for_document', { document: source, destination: path, image: link.path })).path
+            copied.set(link.path, result)
+          }
+          converted.push(assetPath(result))
+        } else {
+          const target = await resolvePath(sourceDir, link.path)
+          const relative = relativeResource(targetDir, target, /^[a-z]:|^\\\\/i.test(targetDir))
+          converted.push(relative.startsWith('//') ? '%2F%2F' + assetPath(relative.slice(2)) : assetPath(relative))
+        }
+      }
+      const content = rewriteReferences(original, references, converted)
+      const saved = await native.write(path, content, bom, expected)
+      await afterSave(saved, id, content, content !== original)
+      return true
+    } finally {
+      editor.setPresentation(state.presentation)
+    }
+  }
+  const current = text()
+  await afterSave(await native.write(path, current, bom, expected), id, current)
+  return true
 }
 
 async function resolveConflict(path: string, current: string, bom: boolean) {
@@ -428,8 +569,7 @@ async function resolveConflict(path: string, current: string, bom: boolean) {
   if (selected === 'copy') {
     const copy = await save({ defaultPath: state.title.replace(/\.[^.]+$/, '') + '-副本.md', filters: [markdownFilter] })
     if (!copy || copy === path) return false
-    await afterSave(await native.write(copy, current, bom, await native.version(copy)), id, current)
-    return true
+    return saveTo(copy, await native.version(copy), path, bom, id)
   }
   if (selected === 'overwrite') {
     await afterSave(await native.write(path, current, bom, previousVersion), id, current)
@@ -438,7 +578,7 @@ async function resolveConflict(path: string, current: string, bom: boolean) {
   return false
 }
 
-async function afterSave(saved: FileSnapshot, id: number, content: string) {
+async function afterSave(saved: FileSnapshot, id: number, content: string, rebased = false) {
   if (id !== documentId) return
   const changedPath = state.path !== saved.path
   if (changedPath) {
@@ -450,6 +590,14 @@ async function afterSave(saved: FileSnapshot, id: number, content: string) {
   diskConflict = undefined
   state.path = saved.path
   state.title = saved.name
+  if (rebased) {
+    const position = editor.getPosition()
+    switching = true
+    try { editor.setMarkdown(content); editor.restorePosition(position) }
+    finally { switching = false }
+    revision++
+    updateCounters()
+  }
   state.dirty = text() !== content
   await syncWindow()
   if (changedPath) settings.recent = await native.recent(saved.path).catch(() => settings.recent) ?? settings.recent
@@ -490,6 +638,7 @@ async function setWorkspace(path: string | null) {
   shell.setSearchResults([])
   if (path) shell.setLeftOpen?.(true)
   await Promise.all([refreshTree(), protocol.workspace(path), persist()])
+  await writeSession()
   update(path ? '已打开工作区' : '已关闭工作区')
 }
 
@@ -520,8 +669,8 @@ async function visit(url: string) {
   const path = localImage(relative)
   if (state.path && path && /\.(?:md|markdown|txt|mdown|mdx|qmd|rmd)$/i.test(path)) {
     const absolute = /^[/\\]|^[a-z]:[/\\]/i.test(path) ? path : await join(await dirname(state.path), path)
-    // 带锚点跳转在当前窗口切换文档，确保能够立即定位目标标题而不是滚动旧文档。
-    if (await openPath(absolute, undefined, !anchor) && anchor) await visit('#' + anchor)
+    // 目标文档在同窗标签页中打开，原稿、撤销记录和草稿均由原标签页保留。
+    if (await openPath(absolute) && anchor) await visit('#' + anchor)
   }
 }
 
@@ -728,8 +877,8 @@ async function reviewMcp() {
   const proposal = protocol.proposals[0]
   if (!proposal) return
   if (file?.path !== proposal.path) {
-    // 在当前窗口切换至目标文档以便立即弹出 MCP 差异审阅面板。
-    await openPath(proposal.path, undefined, false)
+    // 用标签页打开审阅目标，保留发起审阅时的编辑稿。
+    await openPath(proposal.path)
     if (file?.path !== proposal.path) return
   }
   if (file?.version !== proposal.version) {
@@ -848,6 +997,11 @@ function checkAppUpdate() {
 async function dispatch(action: ShellAction) {
   switch (action.type) {
     case 'new':
+      if (saving) await saving.catch(() => false)
+      if (state.path || state.dirty) { captureTab(); activeTab = ++nextTab; setDocument(null); await checkpoint() }
+      else editor.focus()
+      break
+    case 'new-window':
       await invoke('document_window_new')
       break
     case 'open': {
@@ -857,6 +1011,33 @@ async function dispatch(action: ShellAction) {
     }
     case 'open-path': await openPath(action.path, action.line); break
     case 'open-recent': await openRecent(action.path); break
+    case 'document-history': {
+      if (!state.path) break
+      if (state.presentation.readonly) throw new Error('请先关闭只读模式')
+      const path = state.path
+      const before = text()
+      const id = documentId
+      const historical = await browseHistory(path, state.title, before)
+      if (historical === undefined || documentId !== id) break
+      if (before !== text()) throw new Error('文档已有新的编辑，请重新打开历史对比')
+      await keepCurrentVersion(path, before)
+      if (id !== documentId || before !== text()) break
+      editor.replace(0, before.length, historical)
+      update('已恢复历史版本，恢复前的正文已存入文档历史')
+      await checkpoint()
+      break
+    }
+    case 'document-tab':
+      if (action.operation === 'close') await closeTab(action.id)
+      else await activateTab(action.id)
+      break
+    case 'restore-session':
+      settings.restoreSession = action.enabled
+      if (!action.enabled) settings.desktopSession = null
+      await persist()
+      await writeSession()
+      update(action.enabled ? '下次启动将恢复工作区和标签页' : '已关闭工作区恢复')
+      break
     case 'check-update': checkAppUpdate(); break
     case 'markdown-default': {
       const result = await invoke<'applied' | 'systemSettings' | 'finder'>('markdown_default')
@@ -1078,8 +1259,8 @@ async function dispatch(action: ShellAction) {
       const sequence = ++workspaceSearch
       const root = state.workspace
       if (!root || !action.text) { shell.setSearchResults([]); break }
-      const matches = await invoke<import('./contracts').SearchResult[]>('workspace_search', { root, text: action.text, regex: action.regex, hidden: settings.hidden })
-      if (sequence === workspaceSearch && root === state.workspace) shell.setSearchResults(matches)
+      const report = await invoke<import('./contracts').SearchReport>('workspace_search', { root, text: action.text, regex: action.regex, hidden: settings.hidden })
+      if (sequence === workspaceSearch && root === state.workspace) shell.setSearchResults(report.matches, report)
       break
     }
     case 'workspace-filter': {
@@ -1137,6 +1318,18 @@ async function dispatch(action: ShellAction) {
       if (!root) break
       if (saving) await saving
       const path = await invoke<string>('workspace_rename', { root, path: action.path, name: action.name })
+      const movedPath = (old: string | null) => old && (old === action.path || old.startsWith(action.path + '/') || old.startsWith(action.path + '\\'))
+        ? path + old.slice(action.path.length) : null
+      for (const tab of inactiveTabs.values()) {
+        const target = movedPath(tab.path)
+        if (!target) continue
+        tab.path = target
+        tab.title = target.split(/[/\\]/).pop()!
+        if (tab.file) { tab.file.path = target; tab.file.name = tab.title }
+        for (const draft of [tab.recovery, tab.draft]) {
+          if (draft) { draft.path = target; draft.title = tab.title }
+        }
+      }
       if (state.path === action.path || state.path?.startsWith(action.path + '/') || state.path?.startsWith(action.path + '\\')) {
         const updated = path + state.path.slice(action.path.length)
         const updatedName = updated.split(/[/\\]/).pop()!
@@ -1150,11 +1343,16 @@ async function dispatch(action: ShellAction) {
       }
       await refreshTree()
       update('已重命名')
+      await syncWindow()
+      await checkpoint()
       break
     }
     case 'workspace-trash': {
       const root = state.workspace
       if (!root) break
+      if ([...inactiveTabs.values()].some(tab => tab.path === action.path || tab.path?.startsWith(action.path + '/') || tab.path?.startsWith(action.path + '\\'))) {
+        throw new Error('请先关闭此文件或文件夹下已打开的标签页')
+      }
       const active = state.path === action.path || state.path?.startsWith(action.path + '/') || state.path?.startsWith(action.path + '\\')
       if (active && !await canLeave()) break
       await invoke('workspace_trash', { root, path: action.path })
@@ -1529,6 +1727,51 @@ async function monitor() {
   }
 }
 
+async function restoreDesktop(recovery: Recovery | null) {
+  const draftEntries = recovery ? [recovery, ...(recovery.others ?? [])] : []
+  const session = settings.restoreSession && getCurrentWebviewWindow().label === 'main' ? settings.desktopSession : null
+  restoringSession = true
+  let missing = 0
+  try {
+    if (session?.workspace) await setWorkspace(session.workspace).catch(() => { missing++ })
+    for (const entry of session?.tabs ?? []) {
+      if (draftEntries.some(draft => draft.path === entry.path)) continue
+      try {
+        if (!await openPath(entry.path)) continue
+        state.mode = entry.mode
+        editor.setMode(entry.mode)
+        editor.restorePosition(entry.position)
+      } catch { missing++ }
+    }
+    if (session?.active) {
+      const id = [...inactiveTabs].find(([, tab]) => tab.path === session.active)?.[0]
+      if (id !== undefined) await activateTab(id)
+    }
+    if (recovery) {
+      const base = recovery.path ? await native.read(recovery.path).catch(() => null) : null
+      const unchanged = draftEntries.length === 1 && base?.text === recovery.text && base.bom === recovery.bom
+      const option = unchanged ? 'recover' : await choose('恢复未保存文档', draftEntries.length === 1
+        ? '恢复上次退出时保留的“' + recovery.title + '”。'
+        : `恢复上次退出时保留的 ${draftEntries.length} 份未保存文档。`, [
+        { value: 'discard', label: '放弃草稿' }, { value: 'recover', label: '恢复草稿', primary: true, autofocus: true },
+      ])
+      if (option !== 'discard' || !await confirmDiscard(draftEntries.length === 1 ? recovery.title : `${draftEntries.length} 份文档`)) {
+        const start = activeTab
+        for (const [index, draft] of draftEntries.entries()) {
+          const snapshot = index === 0 ? base : draft.path ? await native.read(draft.path).catch(() => null) : null
+          captureTab()
+          activeTab = ++nextTab
+          setDocument(snapshot, snapshot?.text === draft.text && snapshot.bom === draft.bom ? null : { ...draft, others: undefined })
+        }
+        if (draftEntries.length > 1) await activateTab(nextTab - draftEntries.length + 1)
+        if (!inactiveTabs.get(start)?.path && !inactiveTabs.get(start)?.draft) inactiveTabs.delete(start)
+      }
+    }
+  } finally { restoringSession = false }
+  await checkpoint()
+  if (missing) update(`有 ${missing} 个文件或文件夹无法恢复，请重新打开`)
+}
+
 async function startup() {
   try {
     const [preferences, imported, recovery] = await Promise.all([
@@ -1559,20 +1802,8 @@ async function startup() {
     const result = await Promise.allSettled(startupTasks)
     const rejected = result.find(item => item.status === 'rejected')
     if (rejected) update(reason(rejected.reason))
+    await restoreDesktop(recovery)
     loaded = true
-    if (recovery) {
-      const base = recovery.path ? await native.read(recovery.path).catch(() => null) : null
-      if (base?.text === recovery.text && base.bom === recovery.bom) {
-        setDocument(base)
-        await checkpoint()
-      } else {
-        const option = await choose('恢复未保存文档', '恢复上次退出时保留的“' + recovery.title + '”。', [
-          { value: 'discard', label: '放弃草稿' }, { value: 'recover', label: '恢复草稿', primary: true, autofocus: true },
-        ])
-        if (option !== 'discard' || !await confirmDiscard(recovery.title)) setDocument(base, recovery)
-        else { await syncWindow(); await checkpoint() }
-      }
-    }
     await monitor()
     if (getCurrentWebviewWindow().label === 'main') void showAutomaticUpdate(findAppUpdate, updatePreferences)
   } catch (error) {
@@ -1600,11 +1831,12 @@ async function startup() {
     event.preventDefault()
     if (confirmingClose) return
     confirmingClose = true
-    void canLeave().then(async allowed => {
+    void canCloseWindow().then(async allowed => {
       if (!allowed) { await invoke('document_quit_cancel'); return }
       exits = true
+      window.clearTimeout(checkpointTimer)
       await Promise.allSettled([
-        recoveryQueue.then(() => native.checkpoint(null)),
+        recoveryQueue.then(writeSession).then(() => native.checkpoint(null)),
         currentWindow.isFocused().then(focused => focused ? protocol.current(null) : undefined),
       ])
       await currentWindow.destroy()

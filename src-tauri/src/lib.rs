@@ -3,6 +3,7 @@
 mod ai;
 mod android;
 mod document_bytes;
+mod history;
 // Android 只编译与桌面共用的客户端。
 #[path = "mcp/client.rs"]
 mod mcp;

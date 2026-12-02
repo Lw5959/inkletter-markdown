@@ -257,7 +257,7 @@ impl WorkspaceServer {
         self.require_access()?;
         Ok(Json(json!(
             workspace::search(&self.root, &args.query, args.regex.unwrap_or(false), false)
-                .map_err(mcp_error)?
+                .map_err(mcp_error)?.matches
         )))
     }
 

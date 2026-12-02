@@ -1,4 +1,4 @@
-import type { OutlineEntry, SearchResult, ShellAction, WorkspaceEntry } from '../contracts'
+import type { OutlineEntry, SearchCoverage, SearchResult, ShellAction, WorkspaceEntry } from '../contracts'
 import { bindContextMenu, buttonCommand, copyCommand } from './context-menu'
 import type { ModalManager } from './dialogs'
 import { el } from './helpers'
@@ -512,21 +512,26 @@ export class LeftPanel {
     }
   }
 
-  setSearchResults(results: SearchResult[]) {
+  setSearchResults(results: SearchResult[], coverage?: SearchCoverage) {
     this.searchResults = results
-    this.renderSearchResults()
+    this.renderSearchResults(coverage)
   }
 
-  private renderSearchResults() {
+  private renderSearchResults(coverage?: SearchCoverage) {
     this.searchList.replaceChildren()
     const query = this.searchInput.value.trim()
     if (!query && this.searchResults.length === 0) {
       this.searchCountEl.textContent = '输入关键词跨文件搜索'
       return
     }
-    this.searchCountEl.textContent = `找到 ${this.searchResults.length} 处匹配`
+    const count = this.searchResults.length
+    const summary = [coverage?.truncated ? `仅显示前 ${count} 条，请缩小范围` : `找到 ${count} 条匹配`,
+      coverage?.oversized ? `${coverage.oversized} 个文档超过 8 MiB` : '',
+      coverage?.unreadable ? `${coverage.unreadable} 项无法读取` : '']
+    this.searchCountEl.textContent = summary.filter(Boolean).join('，')
     if (this.searchResults.length === 0) {
-      this.searchList.append(el('div', { className: 'yy-empty-box', text: '未找到匹配内容' }))
+      this.searchList.append(el('div', { className: 'yy-empty-box', text: coverage?.oversized || coverage?.unreadable
+        ? '已检索的文档中未找到匹配内容' : '未找到匹配内容' }))
       return
     }
 

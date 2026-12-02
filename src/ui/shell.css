@@ -2460,3 +2460,17 @@ html[data-inkletter-titlebar] .yy-shell[data-mac-titlebar="true"] .yy-topbar {
 
 .yy-shell[data-has-document="false"] .yy-status-toggles { visibility: hidden; }
 .yy-shell[data-has-document="false"] .yy-statusbar { border-top-color: transparent; }
+.yy-document-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 3px;
+  overflow-x: auto;
+  padding: 3px 8px;
+}
+.yy-document-tabs[hidden] { display: none; }
+.yy-document-tab { display: flex; flex: 0 0 auto; align-items: center; max-width: 220px; }
+.yy-document-tab button { color: inherit; border: 0; background: transparent; cursor: pointer; min-height: 30px; }
+.yy-document-tab-open { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 2px 8px; }
+.yy-document-tab-open[aria-pressed="true"] { font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+.yy-document-tab-close { display: grid; flex: 0 0 30px; place-items: center; padding: 3px; }
+.yy-document-tab-close svg { width: 13px; height: 13px; }

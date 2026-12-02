@@ -148,12 +148,15 @@ class MarkdownDocuments(private val activity: Activity) : Plugin(activity) {
             val ignoredDirs = setOf(".git", "node_modules", "target", ".DS_Store")
             val entries = JSONArray()
             var visited = 0
+            var truncated = false
+            var unreadable = 0
             fun scan(id: String, prefix: String, depth: Int) {
-                if (depth > 24) return
+                if (depth > 24) { truncated = true; return }
                 val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
-                resolver.query(children, columns, null, null, null)?.use { cursor ->
+                // 保留已经可读的文件，并将未覆盖的目录告诉检索界面。
+                try { resolver.query(children, columns, null, null, null)?.use { cursor ->
                     while (cursor.moveToNext()) {
-                        require(++visited <= 4096) { "目录项过多，请打开更具体的文件夹" }
+                        if (++visited > 4096) { truncated = true; return }
                         val docId = cursor.getString(0) ?: continue
                         val name = cursor.getString(1)?.takeIf { it.isNotEmpty() } ?: continue
                         if (name in ignoredDirs || name.startsWith('.')) continue
@@ -168,10 +171,13 @@ class MarkdownDocuments(private val activity: Activity) : Plugin(activity) {
                             entries.put(entry)
                         }
                     }
-                } ?: error("文件提供方无法列出目录")
+                } ?: error("文件提供方无法列出目录") } catch (error: Exception) {
+                    if (depth == 0) throw error
+                    unreadable++
+                }
             }
             scan(DocumentsContract.getTreeDocumentId(tree), "", 0)
-            invoke.resolve(JSObject().put("entries", entries))
+            invoke.resolve(JSObject().put("entries", entries).put("truncated", truncated).put("unreadable", unreadable))
         } catch (error: Exception) {
             invoke.reject(error.message ?: "无法读取工作区，请重新选取文件夹", error)
         }

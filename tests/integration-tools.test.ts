@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import { bind, chooseHunks, relocate, suggestion, writingMarkdown } from '../src/suggestions'
+import { assetPath, relativeReferences, relativeResource, rewriteReferences } from '../src/images'
+
+describe('跨目录另存', () => {
+  it('改写正文链接和引用式图片，保留标题、锚点、代码和混合换行', () => {
+    const source = '---\r\nx: "[变量](stay.md)"\r\n---\r\n\r\n[文档](next.md#标题 "说明")\r![图][photo]\n\n[photo]: <图 1.png>\n\n`![代码](stay.png)`'
+    const links = relativeReferences(source)
+    expect(links.map(({ path, image }) => [path, image])).toEqual([['next.md', false], ['图 1.png', true]])
+    const paths = links.map(link => assetPath(relativeResource('/project/export', '/project/docs/' + link.path)))
+    expect(rewriteReferences(source, links, paths)).toBe(source.replace('next.md#标题', '../docs/next.md#标题')
+      .replace('<图 1.png>', '<../docs/%E5%9B%BE%201.png>'))
+    expect(relativeResource('C:\\Project\\Docs', 'c:\\Project\\Images\\pic.png', true)).toBe('../Images/pic.png')
+    expect(relativeResource('C:\\Project', 'D:\\image.png', true)).toBe('D:/image.png')
+    const linkedImage = '[![图](pic.png)\r\n这里](guide.md)'
+    const nested = relativeReferences(linkedImage)
+    expect(rewriteReferences(linkedImage, nested, ['../pic.png', '../guide.md'])).toBe('[![图](../pic.png)\r\n这里](../guide.md)')
+  })
+})
 
 describe('接受修改建议', () => {
   it('重新定位仍完整的建议，并拒绝歧义和改过的原文', () => {

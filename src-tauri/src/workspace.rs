@@ -30,6 +30,15 @@ pub struct Match {
     preview: String,
 }
 
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchReport {
+    pub matches: Vec<Match>,
+    truncated: bool,
+    oversized: usize,
+    unreadable: usize,
+}
+
 pub fn markdown(path: &Path) -> bool {
     path.extension().and_then(|x| x.to_str()).is_some_and(|x| {
         [
@@ -140,9 +149,9 @@ pub fn search(
     query: &str,
     regex: bool,
     include_hidden: bool,
-) -> Result<Vec<Match>, String> {
+) -> Result<SearchReport, String> {
     if query.is_empty() {
-        return Ok(Vec::new());
+        return Ok(SearchReport::default());
     }
     let pattern = if regex {
         query.to_owned()
@@ -153,15 +162,18 @@ pub fn search(
         .case_insensitive(true)
         .build()
         .map_err(err)?;
-    let mut matches = Vec::new();
+    let mut report = SearchReport::default();
     for entry in walkdir::WalkDir::new(root)
         .follow_links(false)
         .into_iter()
         .filter_entry(|entry| {
             entry.depth() == 0 || listed(&entry.file_name().to_string_lossy(), include_hidden)
         })
-        .flatten()
     {
+        let Ok(entry) = entry else {
+            report.unreadable += 1;
+            continue;
+        };
         let path = entry.path();
         if !entry.file_type().is_file() || !markdown(path) {
             continue;
@@ -170,32 +182,37 @@ pub fn search(
             .metadata()
             .is_ok_and(|meta| meta.len() > MAX_SEARCH_FILE_BYTES)
         {
+            report.oversized += 1;
             continue;
         }
         let Ok(content) = fs::read_to_string(path) else {
+            report.unreadable += 1;
             continue;
         };
-        for (index, line) in content.lines().enumerate() {
+        // 编辑器把 CRLF、LF 和单独的 CR 都视作换行，搜索行号必须一致。
+        let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
+        for (index, line) in normalized.trim_start_matches('\u{feff}').lines().enumerate() {
             if let Some(matched) = matcher.find(line) {
+                if report.matches.len() == 1000 {
+                    report.truncated = true;
+                    return Ok(report);
+                }
                 let start = line[..matched.start()]
                     .char_indices()
                     .rev()
                     .nth(55)
                     .map_or(0, |(i, _)| i);
                 let preview: String = line[start..].chars().take(180).collect();
-                matches.push(Match {
+                report.matches.push(Match {
                     path: path.to_owned(),
                     name: file_name(path),
                     line: index + 1,
                     preview,
                 });
-                if matches.len() == 1000 {
-                    return Ok(matches);
-                }
             }
         }
     }
-    Ok(matches)
+    Ok(report)
 }
 
 fn name_component(name: &str) -> Result<&str, String> {
@@ -305,8 +322,12 @@ pub async fn workspace_search(
     text: String,
     regex: bool,
     hidden: bool,
-) -> Result<Vec<Match>, String> {
-    search(&canonical(&root).map_err(err)?, &text, regex, hidden)
+) -> Result<SearchReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        search(&canonical(&root).map_err(err)?, &text, regex, hidden)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -391,6 +412,25 @@ pub async fn workspace_trash(root: PathBuf, path: PathBuf) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_reports_limit_and_skips_without_breaking_original_line_numbers() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("mixed.md"), "第一行\rneedle\r\n末行\n").unwrap();
+        fs::write(root.join("invalid.md"), [0xff]).unwrap();
+        let large = fs::File::create(root.join("large.md")).unwrap();
+        large.set_len(MAX_SEARCH_FILE_BYTES + 1).unwrap();
+        let result = search(root, "needle", false, false).unwrap();
+        assert_eq!(result.matches[0].line, 2);
+        assert_eq!(result.oversized, 1);
+        assert_eq!(result.unreadable, 1);
+        assert!(!result.truncated);
+        fs::write(root.join("many.md"), "needle\n".repeat(1000)).unwrap();
+        let result = search(root, "needle", false, false).unwrap();
+        assert_eq!(result.matches.len(), 1000);
+        assert!(result.truncated);
+    }
 
     #[test]
     fn validates_filename_and_allows_case_only_rename() {

@@ -4,7 +4,6 @@ import type {
   ImageMode,
   McpView,
   OutlineEntry,
-  SearchResult,
   Shell,
   ShellAction,
   ShellActions,
@@ -25,6 +24,7 @@ import { FindBar } from './find-bar'
 import { copyTextToClipboard, el, isEditableFormElement } from './helpers'
 import { icons } from './icons'
 import { showImagePreview } from './image-preview'
+import { createDocumentTabs } from './document-tabs'
 import { LeftPanel, type LeftTab } from './left-panel'
 import { McpPanel } from './mcp-panel'
 import { MenuBar } from './menus'
@@ -435,7 +435,9 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
   openSuggestionBtn.addEventListener('click', () => openRightTab('ai'))
   suggestionBanner.append(suggestionBannerText, openSuggestionBtn)
 
-  stageEl.append(findBar.element, readonlyBanner, suggestionBanner, paperEl)
+  const documentTabs = createDocumentTabs(id => dispatch({ type: 'document-tab', operation: 'select', id }),
+    id => dispatch({ type: 'document-tab', operation: 'close', id }))
+  stageEl.append(documentTabs.element, findBar.element, readonlyBanner, suggestionBanner, paperEl)
 
   // Drag & drop image files directly into writing sheet
   let dragDepth = 0
@@ -775,6 +777,7 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
 
     setState(nextState: ShellState) {
       applyState(nextState)
+      documentTabs.render(nextState.documentTabs ?? [], nextState.activeDocumentTab)
     },
 
     setOutline(outline: OutlineEntry[]) {
@@ -786,8 +789,8 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
       leftPanel.setWorkspace(entries)
     },
 
-    setSearchResults(results: SearchResult[]) {
-      leftPanel.setSearchResults(results)
+    setSearchResults(results, coverage) {
+      leftPanel.setSearchResults(results, coverage)
     },
 
     setThemes(nextThemes: Theme[], active: string, available: Theme[] = []) {

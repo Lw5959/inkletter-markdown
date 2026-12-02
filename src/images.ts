@@ -52,6 +52,90 @@ export function imageLinks(text: string): ImageLink[] {
   return links
 }
 
+export type DocumentReference = ImageLink & { path: string; fragment: string; image: boolean }
+
+export function relativeReferences(text: string): DocumentReference[] {
+  // 只改解析器识别的链接和定义，保留代码、标题文字、链接说明及原始换行。
+  const offsets: number[] = []
+  const normalized = text.replace(/\r\n?/g, (ending, offset: number) => {
+    if (ending.length === 2) offsets.push(offset - offsets.length)
+    return '\n'
+  })
+  const yamlEnd = frontMatter(normalized)?.[0].length ?? 0
+  const references: DocumentReference[] = []
+  const definitions: { reference: DocumentReference; label: string }[] = []
+  const imageLabels = new Set<string>()
+  const labelKey = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase()
+  const original = (offset: number) => {
+    // 链接包住图片时，外层 URL 先访问，偏移查询不能依赖解析节点的访问顺序。
+    let from = 0
+    let to = offsets.length
+    while (from < to) {
+      const middle = Math.floor((from + to) / 2)
+      if (offsets[middle] < offset) from = middle + 1
+      else to = middle
+    }
+    return offset + from
+  }
+  markdown.parse(normalized).iterate({ enter(ref) {
+    if (ref.from < yamlEnd || !/^(?:Image|Link|LinkReference)$/.test(ref.name)) return
+    const destination = ref.node.getChild('URL')
+    const label = ref.node.getChild('LinkLabel')
+    if (!destination) {
+      if (ref.name === 'Image') {
+        const value = label ? normalized.slice(label.from + 1, label.to - 1) : ''
+        const end = ref.node.getChildren('LinkMark')[1]?.from ?? ref.to - 1
+        imageLabels.add(labelKey(value || normalized.slice(ref.from + 2, end)))
+      }
+      return
+    }
+    const from = original(destination.from)
+    const to = original(destination.to)
+    const url = text.slice(from, to)
+    const value = url.replace(/^<|>$/g, '').replace(/\\([\s!"#$%&'()*+,./:;<=>?@[\]\\^_`{|}~-])/g, '$1')
+    if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return
+    const hash = value.indexOf('#')
+    const fragment = hash < 0 ? '' : value.slice(hash)
+    const path = localImage(hash < 0 ? value : value.slice(0, hash))
+    if (!path || /^(?:[/\\]|[a-z]:)/i.test(path)) return
+    const reference = { from, to, url, path, fragment, image: ref.name === 'Image' }
+    if (ref.name === 'LinkReference' && label) {
+      definitions.push({ reference, label: labelKey(normalized.slice(label.from + 1, label.to - 1)) })
+    } else references.push(reference)
+  } })
+  for (const { reference, label } of definitions) references.push({ ...reference, image: imageLabels.has(label) })
+  return references.sort((a, b) => a.from - b.from)
+}
+
+export function rewriteReferences(text: string, links: readonly DocumentReference[], replacements: readonly (string | undefined)[]) {
+  let offset = 0
+  const parts: string[] = []
+  for (const [index, link] of links.entries()) {
+    const replacement = replacements[index]
+    if (replacement === undefined || link.from < offset) continue
+    const target = replacement + link.fragment
+    parts.push(text.slice(offset, link.from), link.url.startsWith('<') ? `<${target}>` : target)
+    offset = link.to
+  }
+  parts.push(text.slice(offset))
+  return parts.join('')
+}
+
+export function relativeResource(fromDirectory: string, target: string, caseInsensitive = false) {
+  const components = (path: string) => path.replaceAll('\\', '/').replace(/\/$/, '').split('/')
+  const from = components(fromDirectory)
+  const to = components(target)
+  const same = (a: string, b: string) => caseInsensitive ? a.toLowerCase() === b.toLowerCase() : a === b
+  // 不同卷没有相对路径，保留可解析的本机绝对路径。
+  const rootLength = target.startsWith('\\\\') || target.startsWith('//') ? 4 : 1
+  if (rootLength > from.length || !to.slice(0, rootLength).every((part, index) => same(part, from[index]))) {
+    return target.replaceAll('\\', '/')
+  }
+  let shared = 0
+  while (shared < Math.min(from.length, to.length) && same(from[shared], to[shared])) shared++
+  return [...from.slice(shared).map(() => '..'), ...to.slice(shared)].join('/') || '.'
+}
+
 type Fingerprint = { digest: string; extension: string }
 type ImageProbe = { Ok: Fingerprint } | { Err: string }
 type PlannedImage = { image: string; name: string; digest: string }

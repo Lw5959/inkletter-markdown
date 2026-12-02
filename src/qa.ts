@@ -471,15 +471,27 @@ async function verifyWindows(ports: Ports, scenario: Case) {
   const draft = '\r\n独立窗口中的未保存文本'
   ports.editor.replace(original.length, original.length, draft)
   await ports.checkpoint()
+  const guidePath = ports.state.path!
+  await ports.openPath(scenario.plainText)
+  const plainPath = (await native.read(scenario.plainText)).path
+  check(ports.state.path === plainPath && ports.state.documentTabs?.length === 2, '同窗打开第二个标签页')
+  const originalTab = ports.state.documentTabs!.find(tab => tab.path === guidePath)!
+  await ports.action({ type: 'document-tab', operation: 'select', id: originalTab.id })
+  check(ports.text() === original + draft, '切换标签页保留未保存的原稿')
+  await ports.action({ type: 'restore-session', enabled: true })
+  check((await native.preferences())?.desktopSession?.tabs.some(tab => tab.path === plainPath), '保存标签页会话')
+  await ports.action({ type: 'restore-session', enabled: false })
+  const plainTab = ports.state.documentTabs!.find(tab => tab.path === plainPath)!
+  await ports.action({ type: 'document-tab', operation: 'close', id: plainTab.id })
   if (scenario.finder) await mark('finder-ready', {})
-  else await ports.openPath(scenario.plainText)
+  else await invoke('document_windows_open', { paths: [scenario.plainText], reuse: false })
   let editors = await editorWindows()
   for (let retry = 0; editors.length < 2 && retry < 100; retry++) {
     await wait(80)
     editors = await editorWindows()
   }
   check(editors.length === 2 && editors.some(item => item.title === '纯文本.txt'), 'TXT 文件独占一个原生文档窗口')
-  await ports.openPath(scenario.plainText)
+  await invoke('document_windows_open', { paths: [scenario.plainText], reuse: false })
   check((await editorWindows()).length === 2, '同一路径重复打开时聚焦已有窗口')
   check(ports.text() === original + draft, '打开其他文件保留当前未保存正文')
   ports.editor.undo()
@@ -628,9 +640,13 @@ async function verifyWindows(ports: Ports, scenario: Case) {
 
 async function testWindowDraft(ports: Ports, main: boolean) {
   await ports.action({ type: 'autosave', enabled: false })
-  const saved = ports.text() + (main ? '\r\n已保存的 Markdown' : '\r\n已保存的 TXT')
+  const original = ports.text()
+  const saved = original + (main ? '\r\n已保存的 Markdown' : '\r\n已保存的 TXT')
   ports.editor.replace(ports.text().length, ports.text().length, saved.slice(ports.text().length))
   check(await ports.saveFile() && (await native.read(ports.state.path!)).text === saved, '各窗口独立保存文件')
+  const document = ports.state.path!
+  const [version] = await invoke<{ id: string }[]>('document_history_list', { document })
+  check(version && await invoke('document_history_read', { document, id: version.id }) === original, '保存后从本地历史读取上一个版本')
   const draft = main ? '\r\n主窗口恢复草稿' : '\r\n第二窗口恢复草稿'
   ports.editor.replace(saved.length, saved.length, draft)
   await ports.action({ type: 'mode', mode: 'source' })

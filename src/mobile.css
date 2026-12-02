@@ -26,7 +26,9 @@
   background: var(--yy-chrome-bg);
 }
 .yy-mobile-home { grid-template-rows: auto minmax(0, 1fr); }
-.yy-mobile-editor { grid-template-rows: auto minmax(0, 1fr) auto; }
+.yy-mobile-editor { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.yy-mobile-editor > .yy-mobile-stage { grid-row: 3; }
+.yy-mobile-editor > .yy-mobile-footer { grid-row: 4; }
 
 .yy-mobile-header, .yy-mobile-footer {
   display: flex;

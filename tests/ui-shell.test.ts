@@ -2039,7 +2039,6 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
         const paths = ${JSON.stringify(recent)}
         const key = ${JSON.stringify(storageKey)}
         const history = () => JSON.parse(localStorage.getItem(key) ?? '[]')
-        let request = null
         mockWindows('main')
         mockIPC((cmd, args) => {
           switch (cmd) {
@@ -2047,17 +2046,12 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
             case 'theme_list': case 'plugin_list': case 'typora_theme_paths': return []
             case 'ai_settings': return { providers: [], active: null }
             case 'plugin:dialog|open': return [paths.opened]
-            case 'document_windows_open':
-              if (args.paths.includes(paths.missing)) throw new Error('文件已移动')
-              if (args.reuse) request = { path: args.paths[0] }
-              return null
             case 'document_window_request': {
               window.__recentReady = true
-              const current = request
-              request = null
-              return current
+              return null
             }
             case 'open_document': {
+              if (args.path === paths.missing) throw new Error('文件已移动')
               const name = args.path.split(/[\\\\/]/).at(-1)
               return { path: args.path, name, text: '# ' + name, version: '1', bom: false }
             }
@@ -3257,11 +3251,18 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
       await menu.getByRole('button', { name: '最近打开' }).click()
       expect(await recent.locator('.yy-mobile-recent-list button').allTextContents()).toEqual(['第一份.md', '第二份.md'])
       await recent.getByRole('button', { name: '第二份.md' }).click()
-      await phone.getByRole('region', { name: '未保存的编辑' }).getByRole('button', { name: '继续编辑' }).click()
-      await recent.getByRole('button', { name: '第二份.md' }).click()
-      await phone.getByRole('region', { name: '未保存的编辑' }).getByRole('button', { name: '放弃更改' }).click()
-      await phone.getByRole('region', { name: '放弃未保存的编辑？' }).getByRole('button', { name: '继续编辑' }).click()
+      await phone.getByRole('heading', { name: '第二份.md' }).waitFor()
+      const tabs = phone.getByRole('group', { name: '打开的文档' })
+      await tabs.getByRole('button', { name: '第一份.md •', exact: true }).click()
+      expect(await phone.locator('.cm-content').innerText()).toContain('本地草稿')
+      await phone.getByRole('button', { name: '撤销', exact: true }).click()
+      expect(await phone.locator('.cm-content').innerText()).not.toContain('本地草稿')
+      await phone.getByRole('button', { name: '重做', exact: true }).click()
+      await tabs.getByRole('button', { name: '关闭 第二份.md' }).click()
+      await phone.getByRole('heading', { name: '第一份.md' }).waitFor()
       await phone.evaluate(() => localStorage.setItem('revoked', 'content://qa/document/second'))
+      await phone.getByRole('button', { name: '更多操作' }).click()
+      await menu.getByRole('button', { name: '最近打开' }).click()
       await recent.getByRole('button', { name: '第二份.md' }).click()
       await phone.getByRole('region', { name: '无法打开最近文件' }).getByRole('button', { name: '移出记录' }).click()
       await recent.getByRole('button', { name: '第二份.md' }).waitFor({ state: 'detached' })
@@ -3275,6 +3276,70 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
       await phone.close()
     }
   }, 15000)
+
+  it('桌面跨文档标题跳转保留草稿和撤销，另存时保留原引用，历史恢复前保留当前稿', async () => {
+    await page.goto(`${baseUrl}/__ui_harness__`)
+    await page.evaluate(String.raw`(async () => {
+      const { mockIPC, mockWindows } = await import('/node_modules/@tauri-apps/api/mocks.js')
+      mockWindows('main')
+      const source = '/fixture/source/原稿.md'
+      const target = '/fixture/source/目标.md'
+      const output = '/fixture/copy/副本.md'
+      const sourceText = '# 原稿\r\n\r\n[跳转](目标.md#目标标题)\r\n\r\n![图](图.png)\r\n\r\n原文'
+      const targetText = '# 目标\n\n## 目标标题\n\n目标原文'
+      const docs = { [source]: sourceText, [target]: targetText }
+      const audit = window.__tabsAudit = { checkpoints: [], saves: [], history: [] }
+      let requested = false
+      const snapshot = (path, version) => ({ path, text: docs[path], name: path.split('/').at(-1), version, bom: false })
+      mockIPC((cmd, args) => {
+        if (cmd === 'settings_load') return { autosave: false }
+        if (['theme_list', 'plugin_list', 'settings_recent'].includes(cmd)) return []
+        if (cmd === 'document_window_request' && !requested) { requested = true; return { path: source } }
+        if (cmd === 'open_document') return snapshot(args.path, '1')
+        if (cmd === 'document_version') return args.path === output ? null : '1'
+        if (cmd === 'save_recovery') audit.checkpoints.push(args.recovery)
+        if (cmd === 'plugin:path|dirname') return args.path.slice(0, args.path.lastIndexOf('/'))
+        if (cmd === 'plugin:path|join' || cmd === 'plugin:path|resolve') return args.paths.join('/')
+        if (cmd === 'plugin:dialog|save') return output
+        if (cmd === 'save_document') { docs[args.path] = args.text; audit.saves.push(args); return snapshot(args.path, '2') }
+        if (cmd === 'document_history_list') return [{ id: 'old', time: 1, bytes: 9, version: 'old' }]
+        if (cmd === 'document_history_read') return '# 旧稿\r\n\r\n可以恢复'
+        if (cmd === 'document_history_keep') audit.history.push(args)
+        return null
+      }, { shouldMockEvents: true })
+      await import('/src/main.ts')
+    })()`)
+    const title = page.locator('.yy-doc-title-text')
+    const content = page.locator('.cm-content')
+    const tabs = page.getByRole('group', { name: '打开的文档' })
+    const file = page.locator('[data-menu="file"]')
+    await title.getByText('原稿.md', { exact: true }).waitFor()
+    await content.locator('.cm-line').last().click()
+    await page.keyboard.press('End')
+    await page.keyboard.insertText('尚未保存')
+    await page.locator('[data-markdown-url]').dispatchEvent('click', { ctrlKey: true })
+    await title.getByText('目标.md', { exact: true }).waitFor()
+    await expect.poll(() => page.evaluate('window.__tabsAudit.checkpoints.at(-1)?.text')).toContain('尚未保存')
+    await tabs.getByRole('button', { name: '原稿.md •', exact: true }).click()
+    expect(await content.innerText()).toContain('尚未保存')
+    const modifier = process.platform === 'darwin' ? 'Meta' : 'Control'
+    await page.keyboard.press(`${modifier}+z`)
+    expect(await content.innerText()).not.toContain('尚未保存')
+    await page.keyboard.insertText('当前稿')
+    await file.click()
+    await page.getByRole('menuitem', { name: '另存为…' }).click()
+    await page.getByRole('dialog', { name: '保留本地引用' }).getByRole('button', { name: '继续使用原引用' }).click()
+    await title.getByText('副本.md', { exact: true }).waitFor()
+    const written = await page.evaluate('window.__tabsAudit.saves.at(-1).text')
+    expect(written).toContain('../source/%E5%9B%BE.png')
+    expect(written).toContain('../source/%E7%9B%AE%E6%A0%87.md#目标标题')
+    await file.click()
+    await page.getByRole('menuitem', { name: '文档历史…' }).click()
+    await page.getByRole('dialog', { name: '文档历史' }).locator('.app-history-list button').click()
+    await page.getByRole('dialog', { name: '对比并恢复版本' }).getByRole('button', { name: '恢复到编辑器' }).click()
+    await expect.poll(() => content.innerText()).toContain('可以恢复')
+    expect(await page.evaluate('window.__tabsAudit.history.at(-1).text')).toBe(written)
+  }, 20000)
 
   it('导入主题的标题底线占满实时编辑行，内边距不会盖住随后正文', async () => {
     await mountTestHarness()

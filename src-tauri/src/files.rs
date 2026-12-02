@@ -53,6 +53,10 @@ pub struct Recovery {
     pub anchor: usize,
     pub head: usize,
     pub mode: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<Recovery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scroll: Option<f64>,
 }
 
 fn snapshot(path: PathBuf, bytes: Vec<u8>) -> Result<FileSnapshot, String> {
@@ -87,6 +91,7 @@ fn write(
     text: &str,
     bom: bool,
     expected: Option<&str>,
+    history: Option<&Store>,
 ) -> Result<FileSnapshot, SaveError> {
     let path = match canonical(path) {
         Ok(path) => path,
@@ -110,6 +115,9 @@ fn write(
     let bytes = encode(text, bom);
     // 无变化时保留文件本身。首次保存用不覆盖的原子重命名处理同名竞争。
     if current.as_ref() != Some(&bytes) {
+        if let (Some(history), Some(previous)) = (history, &current) {
+            crate::history::remember(history, &path.to_string_lossy(), previous).map_err(SaveError::io)?;
+        }
         if current.is_none() {
             use std::io::Write;
             let mut out =
@@ -151,9 +159,10 @@ pub async fn save_document(
     bom: bool,
     expected: Option<String>,
     saves: State<'_, SaveLock>,
+    store: State<'_, Store>,
 ) -> Result<FileSnapshot, SaveError> {
     let _save = saves.lock().map_err(SaveError::io)?;
-    write(&path, &text, bom, expected.as_deref())
+    write(&path, &text, bom, expected.as_deref(), Some(store.inner()))
 }
 
 #[tauri::command]
@@ -188,11 +197,11 @@ mod tests {
         let original = b"\xef\xbb\xbf# title\r\n\r\n-    list\nlast\r";
         fs::write(&path, original).unwrap();
         let before = read(&path).unwrap();
-        let after = write(&path, &before.text, before.bom, Some(&before.version)).unwrap();
+        let after = write(&path, &before.text, before.bom, Some(&before.version), None).unwrap();
         assert_eq!(before.version, after.version);
         assert_eq!(fs::read(&path).unwrap(), original);
         fs::write(&path, "外部编辑").unwrap();
-        let error = write(&path, "本地修改", before.bom, Some(&before.version)).unwrap_err();
+        let error = write(&path, "本地修改", before.bom, Some(&before.version), None).unwrap_err();
         assert_eq!(error.kind, "conflict");
         assert_eq!(fs::read_to_string(&path).unwrap(), "外部编辑");
     }
@@ -201,7 +210,7 @@ mod tests {
     fn new_document_and_recovery_roundtrip() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("新笔记.md");
-        let checksum = write(&path, "正文\r\n", false, None).unwrap().version;
+        let checksum = write(&path, "正文\r\n", false, None, None).unwrap().version;
         assert_eq!(current_version(&path).unwrap(), Some(checksum));
         let store = Store(dir.path().join("data"));
         let recovery = Recovery {
@@ -213,6 +222,8 @@ mod tests {
             anchor: 2,
             head: 3,
             mode: "source".into(),
+            others: Vec::new(),
+            scroll: None,
         };
         store.write("recovery.json", &recovery).unwrap();
         assert_eq!(

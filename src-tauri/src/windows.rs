@@ -25,6 +25,7 @@ pub struct OpenRequest {
 #[derive(Default)]
 struct Document {
     path: Option<PathBuf>,
+    tabs: Vec<PathBuf>,
     pending: Option<OpenRequest>,
     dirty: bool,
     ready: bool,
@@ -346,9 +347,9 @@ fn open_path(
         if let Some((label, document)) = registry
             .documents
             .iter_mut()
-            .find(|(_, doc)| doc.path.as_ref() == Some(&path))
+            .find(|(_, doc)| doc.path.as_ref() == Some(&path) || doc.tabs.contains(&path))
         {
-            if line.is_some() {
+            if line.is_some() || document.path.as_ref() != Some(&path) {
                 document.pending = Some(request.clone());
             }
             (label.clone(), false)
@@ -586,6 +587,7 @@ pub async fn document_window_state(
     windows: tauri::State<'_, Windows>,
     path: Option<PathBuf>,
     dirty: bool,
+    tabs: Option<Vec<PathBuf>>,
 ) -> Result<(), String> {
     {
         let mut registry = windows.0.lock().map_err(err)?;
@@ -597,6 +599,7 @@ pub async fn document_window_state(
             document.path = path.clone();
         }
         document.dirty = dirty;
+        document.tabs = tabs.unwrap_or_default();
     }
     let title = path
         .as_deref()

@@ -6,6 +6,7 @@ mod associations;
 mod document_bytes;
 mod export;
 mod files;
+mod history;
 mod mcp;
 #[cfg(target_os = "macos")]
 mod native_menu;
@@ -146,6 +147,9 @@ fn main() {
             files::save_document,
             files::load_recovery,
             files::save_recovery,
+            history::document_history_list,
+            history::document_history_read,
+            history::document_history_keep,
             settings::settings_load,
             settings::settings_save,
             settings::settings_recent,
@@ -191,6 +195,7 @@ fn main() {
             assets::image_data,
             assets::image_insert,
             assets::image_copy,
+            assets::image_copy_for_document,
             assets::image_fingerprints,
             assets::image_collect,
             assets::image_remove,

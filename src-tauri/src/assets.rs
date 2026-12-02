@@ -102,7 +102,11 @@ const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 
 #[tauri::command]
 pub async fn image_copy(document: PathBuf, image: PathBuf) -> Result<Relocated, String> {
-    let source = resolved(&document, &image)?;
+    copy_between(&document, &document, &image)
+}
+
+fn copy_between(document: &Path, destination: &Path, image: &Path) -> Result<Relocated, String> {
+    let source = resolved(document, image)?;
     if image_mime(&source).is_none() {
         return Err("文件缺少受支持的图片扩展名".into());
     }
@@ -114,10 +118,17 @@ pub async fn image_copy(document: PathBuf, image: PathBuf) -> Result<Relocated, 
         return Err("图片文件超过 32 MiB 上限".into());
     }
     let bytes = fs::read(&source).map_err(err)?;
-    let path = media_copy(&document, &file_name(&source), &bytes)?;
-    let destination = resolved(&document, Path::new(&path))?;
+    let path = media_copy(destination, &file_name(&source), &bytes)?;
+    let destination = resolved(destination, Path::new(&path))?;
     let original = (source != destination).then_some(source);
     Ok(Relocated { path, original })
+}
+
+#[tauri::command]
+pub async fn image_copy_for_document(document: PathBuf, destination: PathBuf, image: PathBuf) -> Result<Relocated, String> {
+    tauri::async_runtime::spawn_blocking(move || copy_between(&document, &destination, &image))
+        .await
+        .map_err(err)?
 }
 
 #[derive(Serialize)]

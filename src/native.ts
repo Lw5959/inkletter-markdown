@@ -1,10 +1,11 @@
 import { invoke, Channel } from '@tauri-apps/api/core'
 import { open, save, ask, message } from '@tauri-apps/plugin-dialog'
-import type { AiAgentApprovalMode, AiPrompts, AiSkill, AiUsage, DocumentWidth, EditorMode, FindQuery, McpServer, Selection, SidebarTab, TitlebarMaterial } from './contracts'
+import type { AiAgentApprovalMode, AiPrompts, AiSkill, AiUsage, DocumentPosition, DocumentWidth, EditorMode, FindQuery, McpServer, Selection, SidebarTab, TitlebarMaterial } from './contracts'
 import type { ImageUploadService, TyporaProfile } from './typora'
 
 export type FileSnapshot = { path: string; text: string; bom: boolean; version: string; name: string }
-export type Recovery = Selection & { path: string | null; text: string; bom: boolean; title: string; baseVersion: string | null; mode: EditorMode }
+export type Recovery = Selection & { path: string | null; text: string; bom: boolean; title: string; baseVersion: string | null; mode: EditorMode; others?: Recovery[]; scroll?: number }
+export type SessionDocument = { path: string; position: DocumentPosition; mode: EditorMode }
 export type Preferences = {
   autosave: boolean; autoCheckUpdates: boolean; animations: boolean; theme: string; typoraThemes: Record<string, string>; workspace: string | null; mcp: McpServer[];
   hidden: boolean; allFiles: boolean; fileGlob: string; zoom: number; remoteImages: boolean; uploadEndpoint: string; recent: string[];
@@ -20,6 +21,8 @@ export type Preferences = {
   documentWidth?: DocumentWidth;
   leftSidebarWidth?: number;
   rightSidebarWidth?: number;
+  restoreSession?: boolean;
+  desktopSession?: { workspace: string | null; tabs: SessionDocument[]; active: string | null } | null;
   findOptions: Pick<FindQuery, 'matchCase' | 'wholeWord'>;
 }
 export type McpProposal = { id: string; workspace: string; path: string; version: string; from: number; to: number; replacement: string; summary: string; created: number }

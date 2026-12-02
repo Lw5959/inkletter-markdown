@@ -233,7 +233,9 @@ async fn android_write(
     bom: bool,
     expected: Option<String>,
     overwrite: Option<bool>,
+    history: Option<bool>,
     documents: State<'_, Documents>,
+    store: State<'_, Store>,
 ) -> Result<Document, WriteError> {
     let bytes = encode(&text, bom);
     if bytes.len() as u64 > MAX_BYTES {
@@ -242,13 +244,14 @@ async fn android_write(
     let _guard = documents.saving.lock().await;
     let (mut file, info) = documents.descriptor(&uri, true).map_err(WriteError::io)?;
     let allow_overwrite = overwrite.unwrap_or(false);
+    let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         // 文件提供方须支持定位。先比较版本，再用同一个描述符修改该文档。
         file.seek(SeekFrom::Start(0))
             .map_err(|_| WriteError::io("此文件位置不支持直接保存，请另存副本"))?;
         let previous = read_bytes(&mut file).map_err(WriteError::io)?;
         let matches = allow_overwrite
-            || expected.map_or(previous.is_empty(), |version| version == hash(&previous));
+            || expected.as_deref().map_or(previous.is_empty(), |version| version == hash(&previous));
         if !matches {
             return Err(WriteError {
                 kind: "conflict",
@@ -256,6 +259,9 @@ async fn android_write(
             });
         }
         if previous != bytes {
+            if history.unwrap_or(false) && (expected.is_some() || !previous.is_empty()) {
+                crate::history::remember(&store, &uri, &previous).map_err(WriteError::io)?;
+            }
             if let Err(error) = replace_bytes(&mut file, &bytes) {
                 // 外部文件提供方不能原子替换。在可写时恢复旧字节，编辑稿仍由应用内部保留。
                 let restored = replace_bytes(&mut file, &previous).is_ok();
@@ -412,6 +418,9 @@ pub fn run() {
             android_write,
             android_load_session,
             android_save_session,
+            crate::history::document_history_list,
+            crate::history::document_history_read,
+            crate::history::document_history_keep,
             android_insets,
             android_back_navigation,
             android_appearance,

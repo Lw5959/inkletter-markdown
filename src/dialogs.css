@@ -37,3 +37,5 @@
 .app-review-remove { background: var(--yy-danger-bg); color: var(--yy-danger); }
 .app-review-issues { margin: 0 0 14px; }
 .app-review-issues p { max-height: 18vh; overflow: auto; overflow-wrap: anywhere; margin: 6px 0; }
+.app-history-list { display: grid; gap: 5px; max-height: 45vh; overflow: auto; }
+.app-history-list button { text-align: start; min-height: 34px; }

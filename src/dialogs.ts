@@ -66,6 +66,29 @@ export function choose(title: string, detail: string, choices: Choice[]) {
   return present(element)
 }
 
+export async function chooseList(title: string, detail: string, choices: Choice[], pages?: Pick<ReturnType<typeof createPages>, 'push' | 'back'>) {
+  const { element, form, controls } = dialog(title, detail)
+  element.classList.add('app-review-dialog')
+  const list = el('div', { className: 'app-history-list', attrs: { 'aria-label': '可用版本', 'data-page-scroll': '' } })
+  const cancel = addButton(controls, '关闭', '', false)
+  cancel.autofocus = !pages
+  for (const option of choices) addButton(list, option.label, option.value)
+  form.append(list, controls)
+  if (!pages) return present(element)
+  form.querySelector('h2')?.remove()
+  form.classList.add('yy-mobile-brief-page')
+  form.removeAttribute('method')
+  return new Promise<string>(resolve => {
+    let value = ''
+    form.addEventListener('submit', event => {
+      event.preventDefault()
+      value = (event.submitter as HTMLButtonElement | null)?.value ?? ''
+      pages.back()
+    })
+    pages.push(title, form, () => resolve(value))
+  })
+}
+
 export async function readSetting(title: string, detail: string, current: string, type: 'url' | 'text' = 'url') {
   const { element, form, controls } = dialog(title, detail)
   const input = document.createElement('input')

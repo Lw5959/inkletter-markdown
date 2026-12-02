@@ -1,6 +1,8 @@
 // 文档偏移使用原始 Markdown 字符串的 UTF-16 单位，文件 BOM 在原生文件层处理。
 export type EditorMode = 'live' | 'source'
 export type Selection = { anchor: number; head: number }
+export type DocumentPosition = Selection & { scroll: number }
+export type DocumentTabView = { id: number; title: string; path?: string | null; dirty: boolean }
 export type OutlineEntry = { level: number; title: string; from: number; id?: string }
 export type Presentation = { focus: boolean; typewriter: boolean; spellcheck: boolean; readonly?: boolean }
 export type EditorFormat = 'bold' | 'italic' | 'strike' | 'underline' | 'highlight' | 'subscript' | 'superscript' | 'inline-code' | 'link' | 'image'
@@ -35,6 +37,9 @@ export interface Editor {
   setMarkdown(markdown: string): void
   getMarkdown(): string
   getSelection(): Selection
+  captureBuffer(): () => void
+  getPosition(): DocumentPosition
+  restorePosition(position: DocumentPosition): void
   contextAt(target: Element, point?: { x: number; y: number }): EditorContext | null
   tableAt(target: Element): TableContext | null
   select(selection: Selection, scroll?: boolean): void
@@ -57,6 +62,8 @@ export type SidebarTab = 'files' | 'outline' | 'search'
 export type DocumentWidth = 'default' | 'wide' | 'extra-wide' | 'full'
 export type WorkspaceEntry = { path: string; name: string; children?: WorkspaceEntry[]; kind?: 'image' }
 export type SearchResult = { path: string; name: string; line: number; preview: string }
+export type SearchCoverage = { truncated: boolean; oversized: number; unreadable: number }
+export type SearchReport = SearchCoverage & { matches: SearchResult[] }
 export type FindQuery = { text: string; replacement: string; regex: boolean; matchCase: boolean; wholeWord: boolean }
 export type AiIntent = 'chat' | 'outline' | 'draft' | 'continue' | 'rewrite' | 'expand' | 'condense' | 'polish' | 'summary' | 'actions' | 'translate' | 'proofread'
 export type AiPrompts = Partial<Record<AiIntent, string>>
@@ -142,6 +149,10 @@ export type ShellAction =
   | { type: 'check-update' }
   | { type: 'open-path'; path: string; line?: number }
   | { type: 'open-recent'; path: string }
+  | { type: 'new-window' }
+  | { type: 'document-tab'; operation: 'select' | 'close'; id: number }
+  | { type: 'restore-session'; enabled: boolean }
+  | { type: 'document-history' }
   | { type: 'mode'; mode: EditorMode }
   | { type: 'document-width'; width: DocumentWidth }
   | { type: 'titlebar-zoom' }
@@ -210,6 +221,9 @@ export type ShellState = {
   remoteImages?: boolean
   documentWidth?: DocumentWidth
   workspaceFilter?: { hidden: boolean; all: boolean; glob: string }
+  documentTabs?: DocumentTabView[]
+  activeDocumentTab?: number
+  restoreSession?: boolean
 }
 export type ShellActions = {
   dispatch: (action: ShellAction) => void | Promise<string | void>
@@ -227,7 +241,7 @@ export interface Shell {
   setState(state: ShellState): void
   setOutline(outline: OutlineEntry[]): void
   setWorkspace(entries: WorkspaceEntry[]): void
-  setSearchResults(results: SearchResult[]): void
+  setSearchResults(results: SearchResult[], coverage?: SearchCoverage): void
   setThemes(themes: Theme[], active: string, localThemes?: Theme[]): void
   importShortcutBindings(bindings: Readonly<Record<string, string>>): { applied: number; conflicts: number }
   setSidebarTab(tab: SidebarTab): void

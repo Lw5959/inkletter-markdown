@@ -258,6 +258,7 @@ export function createEditor(host: HTMLElement, options: EditorOptions): Editor 
   }
 
   function select({ anchor, head }: Selection, scroll = true) {
+    if (scroll) window.cancelAnimationFrame(scrollFrame)
     const { state } = view
     const raw = state.field(rawBuffer)
     const size = originalOffset(state.doc, raw, state.doc.length)
@@ -342,13 +343,38 @@ export function createEditor(host: HTMLElement, options: EditorOptions): Editor 
     })
   }
 
+  const scrollHost = host.closest<HTMLElement>('.yy-paper') ?? view.scrollDOM
+  let scrollFrame = 0
+  function restoreScroll(top: number) {
+    window.cancelAnimationFrame(scrollFrame)
+    scrollHost.scrollTop = top
+    scrollFrame = window.requestAnimationFrame(() => { scrollHost.scrollTop = top })
+  }
+
   return {
     setMarkdown(value) {
+      window.cancelAnimationFrame(scrollFrame)
       const { doc, raw } = encode(value)
       view.setState(EditorState.create({ doc, extensions: extensions().concat(rawBuffer.init(() => raw)) }))
+      scrollHost.scrollTop = 0
     },
     getMarkdown: () => originalSlice(view.state.doc, view.state.field(rawBuffer)),
     getSelection,
+    getPosition: () => ({ ...getSelection(), scroll: scrollHost.scrollTop }),
+    restorePosition(position) {
+      select(position, false)
+      restoreScroll(position.scroll)
+    },
+    captureBuffer() {
+      const state = view.state
+      const top = scrollHost.scrollTop
+      return () => {
+        // 每份缓冲区保留 CodeMirror 的撤销历史、原文换行和选区。
+        view.setState(state)
+        view.dispatch({ effects: [mode.reconfigure(modeExtensions()), presentation.reconfigure(displayExtensions())] })
+        restoreScroll(top)
+      }
+    },
     contextAt,
     tableAt,
     select,
