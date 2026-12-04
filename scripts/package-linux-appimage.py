@@ -98,6 +98,9 @@ done
 
 
 def package(deb, output):
+    runtime = os.environ.get('INKLETTER_APPIMAGE_RUNTIME')
+    if not runtime:
+        raise SystemExit('请用 INKLETTER_APPIMAGE_RUNTIME 指定支持 xz 的 AppImage 运行时')
     arch = subprocess.check_output(['dpkg-deb', '-f', str(deb), 'Architecture'], text=True).strip()
     if arch != subprocess.check_output(['dpkg', '--print-architecture'], text=True).strip() or arch not in ARCHITECTURES:
         raise SystemExit('须在与 DEB 相同架构的 Debian 构建环境中生成 AppImage')
@@ -132,13 +135,11 @@ def package(deb, output):
         subprocess.run(['appstreamcli', 'validate', '--no-net', '--pedantic', str(metadata)], check=True)
 
         # appimagetool 的 xz 默认块只有 16 KiB。较大的块让 WebKitGTK 的重复数据参与同一次压缩。
-        runtime = os.environ.get('INKLETTER_APPIMAGE_RUNTIME')
         tool = os.environ.get('INKLETTER_APPIMAGETOOL', 'appimagetool')
-        arguments = ['--runtime-file', runtime] if runtime else []
         pending = stage / output.name
         # 已用 AppStream 严格离线校验元数据，打包器无需再向外站访问说明链接。
         subprocess.run([tool, '--no-appstream', '--comp', 'xz', '--mksquashfs-opt=-b', '--mksquashfs-opt=1M',
-                        *arguments, str(appdir), str(pending)], check=True,
+                        '--runtime-file', runtime, str(appdir), str(pending)], check=True,
                        env=os.environ | {'ARCH': machine})
         pending.replace(output)
 

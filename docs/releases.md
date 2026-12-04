@@ -27,13 +27,15 @@
 | Linux ARM64 | 在 ARM64 Debian 环境运行 `sh scripts/build-linux-local.sh -- --locked` |
 | Android ARM64 | `pnpm tauri android build --ci --apk --target aarch64` |
 
-在 macOS 上交叉构建 Windows 包时，安装 `cargo-xwin` 和 Unix 版 `makensis`，使用 `sh scripts/build-windows-cross.sh --ci -- --locked`。构建入口先编译 Windows 应用，再由 NSIS 严格编译固定版本的 Tauri 安装器模板。可用 `INKLETTER_NSIS_CACHE` 指定工具缓存。配置更新私钥时同时生成更新签名。Windows 系统级 Authenticode 签名使用独立的发布凭据。
+在 macOS 上交叉构建 Windows 包时，安装 `cargo-xwin` 和 Unix 版 `makensis`，使用 `sh scripts/build-windows-cross.sh --ci -- --locked`。`cargo-xwin` 0.23.0 如果提示 Windows SDK 10.0.26100 缺少 x64 头文件，可设置 `XWIN_SDK_VERSION=10.0.22621`。构建入口先编译 Windows 应用，再由 NSIS 严格编译固定版本的 Tauri 安装器模板。可用 `INKLETTER_NSIS_CACHE` 指定工具缓存。配置更新私钥时同时生成更新签名。Windows 系统级 Authenticode 签名使用独立的发布凭据。
 
 使用临时签名时，macOS 的每个架构先用 `env -u APPLE_SIGNING_IDENTITY -u APPLE_CERTIFICATE pnpm tauri build --ci --target <目标> --bundles app -- --locked` 生成应用包。设置 `TAURI_SIGNING_PRIVATE_KEY_PATH` 后，运行 `node scripts/package-macos-adhoc.mjs <应用包路径> <产物目录>` 写入临时签名，并生成对应的 DMG 和签名更新归档。持有 Developer ID 且已配置公证凭据时，使用上表的 Tauri 签名构建流程。
 
 Android 构建安装 JDK、Android SDK 37、Build Tools 37.0.0、NDK 28.2.13676358 和可供 bindgen 使用的 libclang。Gradle 使用 AGP 内置 Kotlin，Java 和 Kotlin 均生成 Java 17 字节码。为 `BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android` 指定所选 NDK 的 `--sysroot`。在 `src-tauri/gen/android/app/build/outputs/apk` 找到未签名 APK，签名后用 `apksigner verify` 核对。
 
-Debian 构建需要 `appstreamcli`、`desktop-file-validate`、`gpg`、`zsyncmake`、支持 xz 的 `mksquashfs` 以及同架构的 `appimagetool`。用 `INKLETTER_APPIMAGETOOL` 或 `PATH` 指定 `appimagetool`。从 AppImage 提取工具时，使用其中的 `usr/bin/appimagetool` 并把系统的 `mksquashfs` 放在 `PATH` 前面。使用独立 runtime 时，用 `INKLETTER_APPIMAGE_RUNTIME` 指定同架构的官方文件。构建入口从 DEB 生成 AppDir，一次收集 WebKitGTK 依赖和许可证，并用 xz 打包。DEB 与 AppImage 分别含 `DEB` 和 `APP` 标记，用于应用内选择正确的更新包。
+Debian 构建需要 `appstreamcli`、`desktop-file-validate`、`gpg`、`zsyncmake`、支持 xz 的 `mksquashfs` 以及同架构的 `appimagetool`。用 `INKLETTER_APPIMAGETOOL` 或 `PATH` 指定 `appimagetool`。从 AppImage 提取工具时，使用其中的 `usr/bin/appimagetool` 并把系统的 `mksquashfs` 放在 `PATH` 前面。
+
+Linux AppImage 使用 xz 压缩。先在有 Docker 的主机运行 `sh scripts/build-appimage-runtime.sh <arm64|x64> <产物目录>`，再通过 `INKLETTER_APPIMAGE_RUNTIME` 把对应的 `runtime-aarch64` 或 `runtime-x86_64` 传给 Debian 构建。该脚本在 AppImage Type 2 运行时中启用了 liblzma。构建入口从 DEB 生成 AppDir，并一并收集 WebKitGTK 依赖和许可证。发布前用成品的 `--appimage-extract` 验证运行时能解包，再打开文档进行读写验证。DEB 与 AppImage 分别含 `DEB` 和 `APP` 标记，用于应用内选择正确的更新包。
 
 ## 发布到 GitHub 和 Gitee
 
