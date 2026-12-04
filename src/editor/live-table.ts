@@ -101,7 +101,9 @@ export class LiveTable extends LiveBlock {
       if (event.button !== 0 || editing.get(view) !== element || !(event.target instanceof Element)) return
       const target = event.target
       // WebKit 会在 click 前触发失焦。切换单元格时让 click 先接住目标格，避免它被重绘替换。
-      if (target.closest('td, th, .live-table-actions') && !target.closest('.live-cell-editor')) event.preventDefault()
+      // 单元格里的链接和图片预览也要等到 click，再展开原文或打开目标。
+      if (target.closest('.live-inline-preview') ||
+          (target.closest('td, th, .live-table-actions') && !target.closest('.live-cell-editor'))) event.preventDefault()
     })
     element.addEventListener('click', start)
     // 候选字确认由系统输入法处理，不能触发内层编辑器的回车、跳格或行操作。
@@ -264,8 +266,10 @@ export class LiveTable extends LiveBlock {
   }
 
   ignoreEvent(event: Event) {
-    const target = event.target as HTMLElement | null
-    const link = event as MouseEvent
-    return event.type !== 'click' || !target?.closest?.('a[href]') || !(this.readOnly || link.ctrlKey || link.metaKey)
+    const link = (event.target as HTMLElement | null)?.closest?.('a[href]')
+    if (event.type !== 'click' || !link) return true
+    const click = event as MouseEvent
+    return !(this.readOnly || click.ctrlKey || click.metaKey || link.closest('.live-link-action-preview') ||
+      (click.detail === 0 && link.closest('.live-cell-editor')))
   }
 }

@@ -974,7 +974,11 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
     const menu = page.getByRole('menu', { name: '文档编辑操作' })
     const picture = page.locator('#write .live-image-preview img')
     const imageSource = '#write .live-media-source'
+    await picture.waitFor()
+    expect(await page.locator(imageSource).count()).toBe(0)
+    await picture.click()
     expect(await page.locator(imageSource).allTextContents()).toContain('![界面截图](diagram.png)')
+    await page.evaluate('window.__test.editor.select({ anchor: 0, head: 0 })')
     await picture.click({ button: 'right' })
     await menu.getByRole('menuitem', { name: '选中图片原文' }).click()
     await page.keyboard.insertText('![更新截图](diagram.png)')
@@ -983,6 +987,12 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
     await page.getByRole('link', { name: '使用指南' }).click({ button: 'right' })
     await menu.getByRole('menuitem', { name: '打开链接' }).click()
     expect(await page.evaluate('window.__test.links')).toEqual(['https://example.test/guide'])
+    await page.getByRole('link', { name: '使用指南' }).click({ button: 'right' })
+    await menu.getByRole('menuitem', { name: '选中链接原文' }).click()
+    expect(await page.locator(imageSource).allTextContents()).toEqual(['[使用指南][guide]'])
+    expect(await page.evaluate('window.__test.editor.getSelection()')).toEqual({
+      anchor: revised.indexOf('[使用指南]'), head: revised.indexOf('[使用指南]') + '[使用指南][guide]'.length,
+    })
 
     const editable = page.getByRole('textbox', { name: 'Markdown 文档' })
     await page.evaluate(() => {
@@ -3375,9 +3385,9 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
     })).toBe(markdown)
   })
 
-  it('Android 工作区可预览图片，触屏展开 Mermaid 后在短视口内编辑并保存', async () => {
+  it('Android 触屏展开图片、链接、公式和图表源码，并能在短视口内编辑保存', async () => {
     const phone = await browser.newPage({ viewport: { width: 390, height: 736 }, isMobile: true, hasTouch: true })
-    const markdown = '# 交付\r\n\r\n![布局](插图/布局.png)\r\n\r\n[资料](https://example.test)\r\n\r\n```mermaid\r\nflowchart LR\r\n  A[备料] --> B[安装]\r\n```\r\n'
+    const markdown = '# 交付\r\n\r\n![布局](插图/布局.png)\r\n\r\n[资料](https://example.test)\r\n\r\n计算 $a+b$。\r\n\r\n```mermaid\r\nflowchart LR\r\n  A[备料] --> B[安装]\r\n```\r\n'
     try {
       await phone.addInitScript(text => {
         const uri = 'content://qa/tree/folder/document/notes'
@@ -3406,9 +3416,22 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
       await preview.getByRole('img', { name: '布局.png' }).waitFor()
       await preview.getByRole('button', { name: '返回' }).tap()
       await workspace.getByRole('button', { name: '手册.md' }).tap()
-      await phone.locator('#write img[alt="布局"]').waitFor()
+      const image = phone.locator('#write img[alt="布局"]')
+      await image.waitFor()
+      expect(await phone.locator('#write .live-media-source').count()).toBe(0)
+      await image.tap()
+      expect(await phone.locator('#write .live-media-source').innerText()).toBe('![布局](插图/布局.png)')
       await phone.getByRole('link', { name: '资料' }).tap()
+      expect(await phone.locator('#write .live-media-source').innerText()).toBe('[资料](https://example.test)')
+      const open = phone.getByRole('link', { name: '打开链接' })
+      await open.waitFor()
+      const touchArea = (await open.boundingBox())!
+      expect(touchArea.width).toBeGreaterThanOrEqual(44)
+      expect(touchArea.height).toBeGreaterThanOrEqual(44)
+      await open.tap()
       expect(await phone.evaluate('window.__visited')).toEqual(['https://example.test'])
+      await phone.locator('#write math').tap()
+      expect(await phone.locator('#write .live-media-source').innerText()).toBe('$a+b$')
 
       const graph = phone.getByRole('button', { name: '编辑图表' })
       await graph.locator('svg').waitFor()
@@ -3416,6 +3439,7 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
       await phone.setViewportSize({ width: 390, height: 350 })
       const editor = phone.getByRole('textbox', { name: 'Markdown 文档' })
       await editor.getByText('```mermaid', { exact: true }).waitFor()
+      expect(await editor.locator('.live-media-source').count()).toBe(0)
       await phone.keyboard.press('End')
       await phone.keyboard.insertText('\n  A --> C[验收]')
       await graph.getByText('验收', { exact: true }).waitFor()

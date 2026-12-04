@@ -146,11 +146,11 @@ export function createEditor(host: HTMLElement, options: EditorOptions): Editor 
     if (image?.naturalWidth) context.image = { src: image.currentSrc || image.src, name: image.alt || '图片' }
     if (diagram && !state.readOnly) context.editDiagram = () => diagram.click()
     if (!state.readOnly) {
-      // 组件位于源码末尾。源码上右键则直接使用该位置对应的语法节点。
+      // 收起的组件位于语法起点，编辑时的预览或打开入口位于源码末尾。
       const tree = syntaxTree(state)
       const at = preview ? view.posAtDOM(preview) : position
       if (at != null) {
-        let node = tree.resolveInner(at, preview ? -1 : 1)
+        let node = tree.resolveInner(at, preview && !preview.classList.contains('live-media-replacement') ? -1 : 1)
         const media = () => /^(?:Image|Link|Autolink)$/.test(node.name) ||
           (node.name === 'URL' && !/^(?:Image|Link|Autolink|LinkReference)$/.test(node.parent?.name ?? ''))
         while (node.parent && !media()) node = node.parent

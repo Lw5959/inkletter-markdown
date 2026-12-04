@@ -2,7 +2,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view
 import type { ViewUpdate } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
 import { RangeSet, StateEffect, StateField, Transaction } from '@codemirror/state'
-import type { EditorState, Extension, Range } from '@codemirror/state'
+import type { EditorSelection, EditorState, Extension, Line, Range } from '@codemirror/state'
 import type { EditorOptions, OutlineEntry } from '../contracts'
 import { renderMarkdown, safeUrl } from './render'
 import { frontMatter } from './front-matter'
@@ -23,12 +23,15 @@ const blocks: Record<string, string> = {
 const previewLimits: Record<string, number> = {
   Table: tablePreviewLimit, FencedCode: 32_000, CodeBlock: 32_000, Blockquote: 32_000, HorizontalRule: 8192,
 }
-type PreviewKind = 'inline' | 'block' | 'metadata' | 'image' | 'link' | 'diagram'
+type PreviewKind = 'inline' | 'block' | 'metadata' | 'image' | 'link' | 'link-action' | 'diagram'
 type MarkdownTree = ReturnType<typeof syntaxTree>
 type MarkdownNode = MarkdownTree['topNode']
 const mediaNodes = new Set(['Image', 'Link', 'Autolink'])
 const diagramLanguages = new Set(['mermaid', 'flowchart', 'sequence'])
 const diagramRenders = new WeakMap<HTMLElement, object>()
+// 行内 $ 公式内侧不能紧邻空白，与 markdown-it-texmath 一致，避免误识别货币。
+const inlinePreviewPattern = /(?:\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$|<u>.*?<\/u>|\\\(.+?\\\))/gi
+const formulaDelimiter = /^\s*\$\$\s*$/
 
 function fenceLanguage(node: MarkdownNode, doc: EditorState['doc']) {
   const info = node.getChild('CodeInfo')
@@ -40,34 +43,56 @@ function isDiagramFence(node: MarkdownNode, doc: EditorState['doc']) {
     diagramLanguages.has(fenceLanguage(node, doc))
 }
 
+function formulaBlockEnd(first: Line, doc: EditorState['doc'], tree: MarkdownTree) {
+  if (!formulaDelimiter.test(first.text)) return
+  let inside = tree.resolveInner(first.from, 1)
+  while (inside.parent) {
+    if (/^(?:FencedCode|CodeBlock|Blockquote)$/.test(inside.name)) return
+    inside = inside.parent
+  }
+  const tail = doc.sliceString(first.to, Math.min(first.to + 8192, doc.length))
+  const match = /^\n[\s\S]+?^[ \t]*\$\$[ \t]*$/m.exec(tail)
+  if (match?.index === 0) return doc.lineAt(first.to + match[0].length)
+}
+
 class Preview extends LiveBlock {
   constructor(readonly source: string, readonly options: EditorOptions, readonly kind: PreviewKind,
-    readonly editOffset?: number, readonly definitions = '') { super() }
+    readonly editOffset?: number, readonly definitions = '', readonly replacesMedia = false) { super() }
   eq(other: Preview) {
-    return other.source === this.source && other.kind === this.kind && other.editOffset === this.editOffset && other.definitions === this.definitions
+    return other.source === this.source && other.kind === this.kind && other.editOffset === this.editOffset &&
+      other.definitions === this.definitions && other.replacesMedia === this.replacesMedia
   }
+
+  private get media() { return this.kind === 'image' || this.kind === 'link' || this.kind === 'link-action' }
+  private get inline() { return this.media || this.kind === 'inline' }
+
   toDOM(view: EditorView) {
-    const media = this.kind === 'image' || this.kind === 'link'
-    const inline = media || this.kind === 'inline'
-    const element = view.dom.ownerDocument.createElement(inline ? 'span' : 'div')
+    const inline = this.inline
+    const element: HTMLElement = view.dom.ownerDocument.createElement(inline ? 'span' : 'div')
     element.className = inline ? 'live-inline-preview' : 'live-block-preview'
     if (this.kind === 'metadata') element.classList.add('live-metadata-preview')
     if (this.kind === 'diagram') element.classList.add('live-diagram-preview')
-    if (media) {
+    if (this.media) {
       element.classList.add('live-media-preview', `live-${this.kind}-preview`)
     }
+    if (this.replacesMedia) element.classList.add('live-media-replacement')
     element.contentEditable = 'false'
     if (!inline) this.reserveHeight(element)
     const offset = this.editOffset
-    if (!inline && offset !== undefined) {
-      element.tabIndex = 0
-      element.setAttribute('aria-label', this.kind === 'diagram' ? '编辑图表' : '编辑此 Markdown 块')
+    if (offset !== undefined) {
+      if (!inline) {
+        element.tabIndex = 0
+        element.setAttribute('aria-label', this.kind === 'diagram' ? '编辑图表' : '编辑此 Markdown 块')
+      }
       if (this.kind === 'diagram') {
         element.setAttribute('role', 'button')
         element.title = '点击编辑图表代码'
       }
-      const edit = (event: Event) => {
-        if ((event.target as HTMLElement)?.closest?.('a[href]')) return
+      const edit = (event: MouseEvent | KeyboardEvent) => {
+        if (view.state.readOnly) return
+        const link = (event.target as HTMLElement)?.closest?.('a[href]')
+        // 普通点击进入源码。组合键点击和键盘激活链接沿用打开目标的行为。
+        if (link && (!inline || event.metaKey || event.ctrlKey || event.detail === 0)) return
         event.preventDefault()
         event.stopPropagation()
         const anchor = view.posAtDOM(element) + offset
@@ -75,9 +100,8 @@ class Preview extends LiveBlock {
         view.focus()
       }
       element.addEventListener('click', edit)
-      element.addEventListener('keydown', event => {
-        const { key } = event as KeyboardEvent
-        if (key === 'Enter' || (this.kind === 'diagram' && key === ' ')) edit(event)
+      if (!inline) element.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || (this.kind === 'diagram' && event.key === ' ')) edit(event)
       })
     }
     this.render(element, view)
@@ -93,19 +117,36 @@ class Preview extends LiveBlock {
   }
 
   private render(element: HTMLElement, view: EditorView) {
-    const media = this.kind === 'image' || this.kind === 'link'
-    const inline = media || this.kind === 'inline'
     const request = {}
     if (this.kind === 'diagram') diagramRenders.set(element, request)
     const active = () => element.isConnected && (this.kind !== 'diagram' || diagramRenders.get(element) === request)
-    void renderMarkdown(this.source + this.definitions, this.options).then(html => {
+    void renderMarkdown(this.source + this.definitions, this.kind === 'link-action' ? {} : this.options).then(html => {
       if (!active()) return
-      element.innerHTML = html
+      if (this.kind === 'link-action') {
+        // 源码展开时只补一个打开入口，触屏也能跳转。模板中的图片不会进入正文。
+        const template = element.ownerDocument.createElement('template')
+        template.innerHTML = html
+        const link = template.content.querySelector<HTMLAnchorElement>('a[href]')
+        if (link?.getAttribute('href')) {
+          link.textContent = '↗'
+          link.title = '打开链接'
+          link.setAttribute('aria-label', '打开链接')
+          element.replaceChildren(link)
+          view.requestMeasure()
+        }
+        return
+      }
+      // 渲染器在段落后输出换行。行内预览去掉外侧空白，避免在相邻标点前多出空格。
+      element.innerHTML = this.inline ? html.trim() : html
       if (this.kind === 'diagram' && this.editOffset !== undefined && !element.querySelector('.markdown-diagram > svg')) {
         element.textContent = '图表无法渲染，请检查代码。'
       }
-      if (media) {
-        for (const link of element.querySelectorAll<HTMLAnchorElement>('a[href]')) link.dataset.markdownUrl = link.getAttribute('href')!
+      if (this.media) {
+        for (const link of element.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+          const href = link.getAttribute('href')!
+          if (href) link.dataset.markdownUrl = href
+          else link.removeAttribute('href')
+        }
         for (const image of element.querySelectorAll<HTMLImageElement>('img')) {
           const unavailable = () => {
             const note = element.ownerDocument.createElement('span')
@@ -121,14 +162,17 @@ class Preview extends LiveBlock {
             image.addEventListener('load', () => view.requestMeasure(), { once: true })
           }
         }
-        if (!element.querySelector('a[href], img, .live-media-unavailable')) element.replaceChildren()
+        // 空标题或解析失败时保留可见的编辑入口。
+        if (this.replacesMedia && !element.textContent?.trim() && !element.querySelector('img')) element.textContent = this.source
+        if (!this.replacesMedia && !element.querySelector('a[href], img, .live-media-unavailable')) element.replaceChildren()
       }
-      if (inline) view.requestMeasure()
+      if (this.inline) view.requestMeasure()
       else this.measureHeight(view, element)
     }).catch(() => {
       if (!active()) return
-      element.textContent = '暂时无法渲染此内容'
-      if (!inline) this.measureHeight(view, element)
+      if (this.kind === 'link-action') return
+      element.textContent = this.replacesMedia ? this.source : '暂时无法渲染此内容'
+      if (!this.inline) this.measureHeight(view, element)
     })
   }
   ignoreEvent(event: Event) { return event.type !== 'click' }
@@ -238,8 +282,8 @@ class Toc extends WidgetType {
   }
 }
 
-function overlapsSelection(state: EditorState, from: number, to: number) {
-  return !state.readOnly && state.selection.ranges.some(range => range.from <= to && range.to >= from)
+function overlapsSelection(selection: EditorSelection, from: number, to: number) {
+  return selection.ranges.some(range => range.from <= to && range.to > from)
 }
 
 function frontMatterEnd(doc: EditorState['doc'], viewportFrom: number) {
@@ -255,6 +299,20 @@ function referenceName(node: MarkdownNode, doc: EditorState['doc']) {
   return text.trim().replace(/\s+/g, ' ').toUpperCase()
 }
 
+function mediaSource(node: MarkdownNode, doc: EditorState['doc']) {
+  if (node.to <= doc.lineAt(node.from).to) return doc.sliceString(node.from, node.to)
+  // 多行引用的续行包含容器标记，独立渲染链接或图片时去掉这些前缀。
+  const parts = []
+  let from = node.from
+  node.cursor().iterate(child => {
+    if (child.name !== 'QuoteMark') return
+    parts.push(doc.sliceString(from, child.from))
+    from = child.to + Number(doc.sliceString(child.to, child.to + 1) === ' ')
+  })
+  parts.push(doc.sliceString(from, node.to))
+  return parts.join('')
+}
+
 const replaceBlocks = StateEffect.define<ReturnType<typeof Decoration.set>>()
 const blockPreviews = StateField.define<ReturnType<typeof Decoration.set>>({
   create: () => Decoration.none,
@@ -267,7 +325,7 @@ const blockPreviews = StateField.define<ReturnType<typeof Decoration.set>>({
       : previous
     return transaction.selection && !transaction.startState.readOnly ? mapped.update({
       filter: (from, to, decoration) => !decoration.spec.editAsLines ||
-        !transaction.newSelection.ranges.some(range => range.from <= to && range.to >= from),
+        !overlapsSelection(transaction.newSelection, from, to),
     }) : mapped
   },
   provide: field => [EditorView.decorations.from(field), EditorView.atomicRanges.of(view => view.state.field(field))],
@@ -299,7 +357,7 @@ function visibleBlocks(view: EditorView, options: EditorOptions, cellInline: Ext
     ranges.push(Decoration.widget({ widget: new Preview(source, options, 'diagram', offset), block: true, side: -1 }).range(first.from))
   }
   function insert(from: number, to: number, widget: WidgetType, editAsLines = false) {
-    if (from >= to || (editAsLines && overlapsSelection(state, from, to))) return
+    if (from >= to || (editAsLines && overlapsSelection(state.selection, from, to))) return
     let existing: Decoration | undefined
     previous.between(from, to, (start, end, decoration) => {
       const old = decoration.spec.widget
@@ -337,16 +395,16 @@ function visibleBlocks(view: EditorView, options: EditorOptions, cellInline: Ext
         insert(first.from, last.to, new LargePreview())
         return false
       }
+      const source = doc.sliceString(first.from, last.to)
       if (node.name === 'Blockquote') {
         let hasInlinePreview = false
         node.node.cursor().iterate(child => {
-          if (isDiagramFence(child.node, doc) || (!state.readOnly && (mediaNodes.has(child.name) || child.name === 'URL'))) hasInlinePreview = true
+          if (isDiagramFence(child.node, doc) || (!state.readOnly && (mediaNodes.has(child.name) || child.name === 'URL' || child.name === 'Emoji'))) hasInlinePreview = true
           return !hasInlinePreview
         })
-        // 引用中的图表、图片和链接有自己的预览，保留其中的可编辑原文。
-        if (hasInlinePreview) return
+        // 引用中的行内组件各自响应点击，保留它们周围的行结构。
+        if (hasInlinePreview || (!state.readOnly && !source.matchAll(inlinePreviewPattern).next().done)) return
       }
-      const source = doc.sliceString(first.from, last.to)
       if (node.name === 'Table') insert(first.from, last.to, new LiveTable(source, options, state.readOnly, cellInline))
       else {
         let editOffset: number | undefined
@@ -364,18 +422,9 @@ function visibleBlocks(view: EditorView, options: EditorOptions, cellInline: Ext
   })
   for (let line = start.number; line <= end.number; line++) {
     const first = doc.line(line)
-    if (first.from < yamlEnd || !/^\s*\$\$\s*$/.test(first.text)) continue
-    let inside = tree.resolveInner(first.from, 1)
-    let nested = false
-    while (inside.parent) {
-      if (/^(?:FencedCode|CodeBlock|Blockquote)$/.test(inside.name)) { nested = true; break }
-      inside = inside.parent
-    }
-    if (nested) continue
-    const tail = doc.sliceString(first.to, Math.min(first.to + 8192, doc.length))
-    const match = /^\n[\s\S]+?^[ \t]*\$\$[ \t]*$/m.exec(tail)
-    if (match?.index !== 0) continue
-    const last = doc.lineAt(first.to + match[0].length)
+    if (first.from < yamlEnd) continue
+    const last = formulaBlockEnd(first, doc, tree)
+    if (!last) continue
     if (ranges.some(range => range.from < last.to && range.to > first.from)) continue
     const editOffset = state.readOnly ? undefined : (first.number < doc.lines ? doc.line(first.number + 1).from - first.from : 0)
     insert(first.from, last.to, new Preview(doc.sliceString(first.from, last.to), options, 'block', editOffset), editOffset !== undefined)
@@ -455,7 +504,7 @@ function inlineDecoration(options: EditorOptions, outline?: () => OutlineEntry[]
           tree.iterate({ enter(definition) {
             if (definition.name !== 'LinkReference') return
             const key = referenceName(definition.node, doc)
-            if (key && !entries.has(key)) entries.set(key, doc.sliceString(definition.from, definition.to))
+            if (key && !entries.has(key)) entries.set(key, mediaSource(definition.node, doc))
           } })
           this.references = { tree, entries }
         }
@@ -466,12 +515,15 @@ function inlineDecoration(options: EditorOptions, outline?: () => OutlineEntry[]
     }
 
     build(view: EditorView) {
-      const { doc, selection } = view.state
-      const ranges: Range<Decoration>[] = []
-      const atomic: Range<Decoration>[] = []
+      const { doc, selection, readOnly } = view.state
+      let ranges: Range<Decoration>[] = []
+      let atomic: Range<Decoration>[] = []
       const lineClasses = new Map<number, Set<string>>()
       const opaqueLines = new Set<number>()
       const active = (from: number, to: number) => selection.ranges.some(range => range.from <= to && range.to >= from)
+      // 在链接或图片边界停留时仍显示预览，文档开头和整段选中时也保持排版。
+      const editingInline = (from: number, to: number) => !readOnly && selection.ranges.some(range => range.empty
+        ? from < range.head && range.head < to : from <= range.from && range.to <= to)
       const addLine = (from: number, name: string) => {
         if (!lineClasses.has(from)) lineClasses.set(from, new Set())
         lineClasses.get(from)!.add('live-' + name)
@@ -484,6 +536,13 @@ function inlineDecoration(options: EditorOptions, outline?: () => OutlineEntry[]
         const range = Decoration.replace({ widget, leadingSyntax }).range(from, to)
         ranges.push(range)
         atomic.push(range)
+      }
+      const revealFormula = (from: number, to: number) => {
+        // TeX 的反斜杠和上标也可能被识别为 Markdown。展开时保留可编辑的完整公式。
+        const outside = (range: Range<Decoration>) => range.from < from || range.to > to
+        ranges = ranges.filter(outside)
+        atomic = atomic.filter(outside)
+        mark(from, to, 'media-source')
       }
       // YAML 中的横线可能被增量语法树识别为标题标记。在装饰阶段先划定它的范围。
       const yamlEnd = outline ? frontMatterEnd(doc, view.viewport.from) : 0
@@ -508,8 +567,7 @@ function inlineDecoration(options: EditorOptions, outline?: () => OutlineEntry[]
             if (outline && blocks[name]) {
               const last = doc.lineAt(to)
               const diagram = isDiagramFence(node.node, doc)
-              const cursor = selection.main.head
-              const open = diagram && !view.state.readOnly && cursor >= first.from && cursor <= last.to
+              const open = diagram && !readOnly && overlapsSelection(selection, first.from, last.to)
               for (let n = Math.max(first.number, doc.lineAt(visible.from).number); n <= doc.lineAt(Math.min(visible.to, to)).number; n++) {
                 addLine(doc.line(n).from, blocks[name])
                 if (name === 'FencedCode' || name === 'CodeBlock') opaqueLines.add(n)
@@ -522,20 +580,34 @@ function inlineDecoration(options: EditorOptions, outline?: () => OutlineEntry[]
             const bareUrl = name === 'URL' && !parent?.match(/^(?:Link|Autolink|Image|LinkReference)$/)
             if (!footnote && (mediaNodes.has(name) || bareUrl) && to - from <= 128_000) {
               const definitions = this.mediaDefinitions(node.node, doc, tree)
-              const source = doc.sliceString(from, to)
-              const kind = name === 'Image' ? 'image' : 'link'
+              const isImage = name === 'Image'
               const hasPreview = bareUrl || Boolean(node.node.getChild('URL')) || Boolean(definitions)
-              if (!view.state.readOnly && (hasPreview || kind === 'image')) {
-                // 预览是行内组件，源码继续使用 CodeMirror 的真实选区、编辑和撤销。
-                mark(from, to, 'media-source')
-                if (hasPreview) {
-                  ranges.push(Decoration.widget({ widget: new Preview(source, options, kind, undefined, definitions), side: 1 }).range(to))
-                  if (kind === 'image' && first.text.trim() === source) addLine(first.from, 'standalone-image')
+              if (hasPreview) {
+                const source = mediaSource(node.node, doc)
+                const editing = editingInline(from, to)
+                if (isImage && first.text.trim() === source) addLine(first.from, 'standalone-image')
+                if (editing) {
+                  mark(from, to, 'media-source')
+                  const widget = new Preview(source, options, isImage ? 'image' : 'link-action', undefined, definitions)
+                  ranges.push(Decoration.widget({ widget, side: 1 }).range(to))
+                } else {
+                  const offset = readOnly ? undefined : (node.node.getChild('LinkMark')?.to ?? from + 1) - from
+                  const widget = new Preview(source, options, isImage ? 'image' : 'link', offset, definitions, true)
+                  const last = doc.lineAt(to).number
+                  // 行内装饰逐行收起，以保留跨行链接周围的换行和容器排版。
+                  // 避开原子区间，让方向键从边界进入后可以直接修改原文。
+                  for (let n = first.number; n <= last; n++) {
+                    const line = doc.line(n)
+                    const start = Math.max(from, line.from)
+                    const end = Math.min(to, line.to)
+                    if (start < end) ranges.push(Decoration.replace({ widget: n === first.number ? widget : undefined }).range(start, end))
+                    if (n !== first.number && !doc.sliceString(end, line.to).trim()) addLine(line.from, 'markup-only')
+                  }
                 }
                 return false
               }
-              if (view.state.readOnly && (definitions || name === 'Image' || bareUrl)) {
-                replace(from, to, new Preview(source, options, kind, undefined, definitions))
+              if (isImage) {
+                mark(from, to, 'media-source')
                 return false
               }
             }
@@ -606,8 +678,10 @@ function inlineDecoration(options: EditorOptions, outline?: () => OutlineEntry[]
                 replace(closing.from, to)
               }
             }
-            if ((name === 'Image' || name === 'Emoji') && to <= first.to && to - from <= 4096) {
-              replace(from, to, new Preview(doc.sliceString(from, to), options, 'inline'))
+            if (name === 'Emoji' && to <= first.to && to - from <= 4096) {
+              if (!editingInline(from, to)) ranges.push(Decoration.replace({
+                widget: new Preview(doc.sliceString(from, to), options, 'inline', readOnly ? undefined : 1),
+              }).range(from, to))
               return false
             }
           },
@@ -625,25 +699,38 @@ function inlineDecoration(options: EditorOptions, outline?: () => OutlineEntry[]
             continue
           }
           if (line.length > 8192) continue
-          const editing = !view.state.readOnly && active(line.from, line.to)
+          if (formulaDelimiter.test(line.text)) {
+            const last = outline && formulaBlockEnd(line, doc, tree)
+            if (last) {
+              if (!readOnly && overlapsSelection(selection, line.from, last.to)) {
+                revealFormula(line.from, last.to)
+                for (let current = n; current <= last.number; current++) lineClasses.delete(doc.line(current).from)
+              }
+              n = last.number
+            }
+            continue
+          }
+          const editing = !readOnly && active(line.from, line.to)
           if (!editing && outline && jump && /^\s*\[toc\]\s*$/i.test(line.text)) {
             addLine(line.from, 'toc-line')
             replace(line.from, line.to, new Toc(outline, jump, doc))
           }
           if (/^\s*\[\^[^\]]+\]:/.test(line.text)) addLine(line.from, 'footnote')
           if (!editing && !line.text.trim()) addLine(line.from, 'empty')
-          if (!/^\s*\$\$\s*$/.test(line.text)) {
-            // 要求行内 $ 公式内侧不紧邻空白，与 markdown-it-texmath 保持一致，避免误伤普通货币文案。
-            for (const match of line.text.matchAll(/(?:\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$|<u>.*?<\/u>|\\\(.+?\\\))/gi)) {
-              let escapes = 0
-              while (line.text[match.index - 1 - escapes] === '\\') escapes++
-              if (escapes % 2) continue
-              const from = line.from + match.index
-              const to = from + match[0].length
-              let node = tree.resolveInner(from, 1)
-              while (node.parent && !/^(?:InlineCode|Image|Link|Autolink|URL)$/.test(node.name)) node = node.parent
-              if (node.parent) continue
-              replace(from, to, new Preview(match[0], options, 'inline'))
+          for (const match of line.text.matchAll(inlinePreviewPattern)) {
+            let escapes = 0
+            while (line.text[match.index - 1 - escapes] === '\\') escapes++
+            if (escapes % 2) continue
+            const from = line.from + match.index
+            const to = from + match[0].length
+            let node = tree.resolveInner(from, 1)
+            while (node.parent && !/^(?:InlineCode|Image|Link|Autolink|URL)$/.test(node.name)) node = node.parent
+            if (node.parent) continue
+            if (editingInline(from, to)) revealFormula(from, to)
+            else {
+              const offset = match[0].startsWith('$') ? 1 : match[0].startsWith('<') ? 3 : 2
+              const widget = new Preview(match[0], options, 'inline', readOnly ? undefined : offset)
+              ranges.push(Decoration.replace({ widget }).range(from, to))
             }
           }
         }

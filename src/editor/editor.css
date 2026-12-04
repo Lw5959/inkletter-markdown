@@ -5,6 +5,7 @@
 .document-theme #write[data-mode="source"] .cm-scroller { font: 13.5px/1.68 var(--font-monospace, var(--doc-mono)); }
 .document-theme #write .cm-content { caret-color: currentColor; min-width: 0; padding-block: 0; }
 .document-theme #write .cm-line { padding-inline: 0; }
+.document-theme #write .cm-line.live-quote { padding-inline-start: .9em; }
 :where(.document-theme #write) .cm-line.live-empty { min-height: .9em; font-size: .68em; line-height: .9; }
 .document-theme #write .cm-line:is(.live-markup-only, .live-diagram-source-hidden) { display: none; }
 /* 主题的标题边框和内边距要计入行高，避免在标题文字末尾截断或盖住下一行。 */
@@ -30,7 +31,7 @@
 :where(.document-theme #write) :where(.live-punctuation) { opacity: .42; }
 :where(.document-theme #write) :where(.live-code, .live-fence, .live-yaml) { font-family: var(--font-monospace, var(--doc-mono)); background: var(--doc-code); }
 :where(.document-theme #write) :where(.live-yaml) { color: var(--doc-muted); font-size: .8em; }
-:where(.document-theme #write) :where(.cm-line.live-quote) { border-inline-start: 2px solid var(--doc-rule); padding-inline-start: .9em; color: var(--doc-muted); }
+:where(.document-theme #write) :where(.cm-line.live-quote) { border-inline-start: 2px solid var(--doc-rule); color: var(--doc-muted); }
 :where(.document-theme #write) :where(.live-footnote, .live-reference) { color: var(--link-color, var(--doc-accent)); }
 :where(.document-theme #write) :where(.live-inline-preview, .live-block-preview) { white-space: normal; }
 :where(.document-theme #write) :where(.live-inline-preview) { display: inline-block; vertical-align: middle; }
@@ -44,11 +45,15 @@
 :where(.document-theme #write) :where(.live-media-preview) { max-width: 100%; margin-inline-start: .45em; }
 :where(.document-theme #write) :where(.live-media-preview a) { cursor: pointer; }
 :where(.document-theme #write) :where(.live-media-preview:empty) { margin: 0; }
+:where(.document-theme #write) :where(.live-link-preview.live-media-replacement) { display: inline; vertical-align: baseline; margin: 0; }
+:where(.document-theme #write) :where(.live-image-preview.live-media-replacement) { margin: 0; }
+:where(.document-theme #write) :where(.live-link-action-preview a) { padding-inline: .4em; text-decoration: none; }
 :where(.document-theme #write) :where(.live-standalone-image .live-image-preview) {
   display: block;
   width: fit-content;
   margin: .3em 0;
 }
+:where(.document-theme #write) :where(.live-standalone-image .live-media-replacement) { display: inline-block; vertical-align: top; }
 :where(.document-theme #write) :where(.live-media-unavailable) { color: var(--doc-muted); font-size: .85em; }
 :where(.document-theme #write) :where(.live-diagram-preview[tabindex]) { cursor: text; }
 :where(.document-theme #write) :where(.live-block-preview) { display: flow-root; max-width: 100%; overflow-x: auto; }

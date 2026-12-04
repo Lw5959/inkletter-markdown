@@ -104,6 +104,17 @@
   padding-right: calc(var(--yy-safe-right) + clamp(18px, 5vw, 40px));
 }
 .yy-mobile .cm-content { min-height: 1.5em; }
+.yy-mobile .live-link-action-preview a {
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  border-radius: 8px;
+  background: var(--yy-accent-soft);
+  touch-action: manipulation;
+}
+.yy-mobile .live-link-action-preview a:active { background: var(--yy-accent-soft-pressed); }
 .yy-mobile .live-table-preview :is(td, th):not(:has(.live-cell-editor)) {
   user-select: none;
   -webkit-touch-callout: none;

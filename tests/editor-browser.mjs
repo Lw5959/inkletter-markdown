@@ -127,8 +127,43 @@ try {
   })
   assert.deepEqual(await page.evaluate(() => window.editor.getSelection()), { anchor: 2, head: 2 })
 
-  const blocks = '# 块级编辑\n\n| 任务 | 状态 |\n| ---- | ---- |\n| 主题接口 | 就绪 |\n\n' +
-    '```js\nconst value = 42\n```\n\n末尾'
+  const links = '[快速上手](文档/快速上手.md) → [指南][guide]。\r\n\r\n' +
+    '> [跨行\r\n> 链接](其他说明.md) 之后还有正文。\r\n\r\n[guide]: https://example.org/guide'
+  await page.evaluate(text => { window.editor.setMode('live'); window.editor.setMarkdown(text); window.editor.focus() }, links)
+  const content = page.locator('#write .cm-content')
+  const firstLink = content.getByRole('link', { name: '快速上手' })
+  await firstLink.waitFor()
+  await content.getByRole('link', { name: '跨行 链接' }).waitFor()
+  assert.equal(await content.locator('.live-media-source').count(), 0)
+  assert.doesNotMatch(await content.innerText(), /快速上手\.md|其他说明\.md|\[指南\]/)
+  assert.ok((await content.locator('.live-quote').first().evaluate(line => parseFloat(getComputedStyle(line).paddingInlineStart))) > 0)
+  await page.keyboard.press('ArrowRight')
+  assert.equal(await content.locator('.live-media-source').innerText(), '[快速上手](文档/快速上手.md)')
+  await page.keyboard.press('ArrowLeft')
+  await firstLink.waitFor()
+  await firstLink.click({ modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] })
+  assert.equal(await page.evaluate(() => decodeURI(window.links.at(-1))), '文档/快速上手.md')
+  await content.getByRole('link', { name: '指南', exact: true }).click()
+  assert.equal(await content.locator('.live-media-source').innerText(), '[指南][guide]')
+  await content.getByRole('link', { name: '打开链接' }).click()
+  assert.equal(await page.evaluate(() => window.links.at(-1)), 'https://example.org/guide')
+  assert.equal(await page.evaluate(() => window.editor.getMarkdown()), links)
+
+  const formula = String.raw`\(a+b\)`
+  const math = `$$\nx^2+y^2\n$$\n\n> 行内公式 ${formula}。\n\n文末`
+  await page.evaluate(text => window.editor.setMarkdown(text), math)
+  await content.locator('.live-block-preview math').waitFor()
+  assert.doesNotMatch(await content.innerText(), /\$\$/)
+  await content.locator('.live-inline-preview math').click()
+  assert.equal(await content.locator('.live-media-source').innerText(), formula)
+  await content.getByText('文末', { exact: true }).click()
+  await content.locator('.live-inline-preview math').waitFor()
+  await content.locator('.live-block-preview math').click()
+  assert.match(await content.innerText(), /\$\$\nx\^2\+y\^2\n\$\$/)
+  assert.equal(await page.evaluate(() => window.editor.getMarkdown()), math)
+
+  const blocks = '# 块级编辑\n\n| 任务 | 状态 |\n| ---- | ---- |\n| 主题接口 | 就绪 |\n' +
+    '| 资料 | [指南](https://example.org/table) |\n\n```js\nconst value = 42\n```\n\n末尾'
   await page.evaluate(source => {
     window.editor.setMode('live')
     window.editor.setMarkdown(source)
@@ -151,6 +186,13 @@ try {
   await page.evaluate(() => window.editor.undo())
   assert.equal(await page.evaluate(() => window.editor.getMarkdown()), blocks)
   await page.locator('#write table').waitFor()
+  await page.getByRole('cell', { name: '指南' }).click()
+  const cellEditor = page.locator('#write .live-cell-editor')
+  await cellEditor.getByRole('link', { name: '指南' }).click()
+  assert.equal(await cellEditor.locator('.live-media-source').innerText(), '[指南](https://example.org/table)')
+  await cellEditor.getByRole('link', { name: '打开链接' }).click()
+  assert.equal(await page.evaluate(() => window.links.at(-1)), 'https://example.org/table')
+  await page.keyboard.press('Escape')
 
   const html = await page.evaluate(() => window.renderMarkdown([
     '```mermaid\nflowchart TD\n  A --> B\n```',
@@ -163,9 +205,7 @@ try {
   assert.doesNotMatch(html, /foreignObject|<script/)
 
   await page.evaluate(() => {
-    window.editor.setMarkdown('# 流程\n\n```mermaid\nflowchart LR\n  A[开始] --> B[完成]\n```\n\n流程结束')
-    const end = window.editor.getMarkdown().length
-    window.editor.select({ anchor: end, head: end })
+    window.editor.setMarkdown('```mermaid\nflowchart LR\n  A[开始] --> B[完成]\n```\n\n流程结束')
   })
   const graph = page.locator('#write .markdown-diagram > svg.flowchart')
   await graph.waitFor()
