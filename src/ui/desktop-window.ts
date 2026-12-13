@@ -13,9 +13,9 @@ type Options = {
 let modalWindows = 0
 let wasInert = false
 
-/** 在同源的原生子窗口挂载面板，继续使用发起窗口的文档状态和事件处理。 */
+/** 在同源的原生子窗口挂载非模态工具面板；模态弹窗直接走窗内对话框，避免同步 window.open 阻塞主界面。 */
 export function openDesktopWindow(content: HTMLElement, options: Options) {
-  if (!Reflect.get(window, '__INKLETTER_DESKTOP_WINDOWS__')) return null
+  if (!Reflect.get(window, '__INKLETTER_DESKTOP_WINDOWS__') || options.modal) return null
   const width = Math.min(options.width, screen.availWidth)
   const height = Math.min(options.height, screen.availHeight)
   const label = 'panel-' + crypto.randomUUID()

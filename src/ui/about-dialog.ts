@@ -20,10 +20,13 @@ type AboutPages = Pick<ReturnType<typeof createPages>, 'open'>
 /** 展示墨笺的版本、作者和开源仓库信息；桌面端复用单实例子窗口，移动端推入独立页面。 */
 export function showAbout(pages?: AboutPages) {
   if (!pages && aboutWindows.has(document)) {
-    aboutWindows.get(document)?.ownerDocument.defaultView?.focus()
+    const existing = aboutWindows.get(document)
+    existing?.ownerDocument.defaultView?.focus()
+    existing?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
     return
   }
 
+  const previous = pages ? null : document.activeElement
   const dialog = pages ? null : el('dialog', { className: 'app-dialog yy-about-dialog', attrs: { 'aria-label': '关于墨笺' } })
   const panel = dialog ?? el('div', { className: 'yy-mobile-brief-page yy-about-page' })
   let popup: ReturnType<typeof openDesktopWindow> = null
@@ -39,6 +42,7 @@ export function showAbout(pages?: AboutPages) {
     } else {
       if (dialog.open) dialog.close()
       dialog.remove()
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
     }
   }
 

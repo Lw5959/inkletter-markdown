@@ -1954,7 +1954,8 @@ const openListenerReady = getCurrentWebviewWindow().listen('inkletter:document-o
 }).catch(() => {})
 if (macTitlebar) {
   void getCurrentWebviewWindow().listen<string>('inkletter:menu-action', ({ payload }) => {
-    if (document.querySelector<HTMLElement>('#app')?.inert) return
+    if (document.querySelector<HTMLElement>('#app')?.inert ||
+      document.querySelector('dialog[open], .yy-modal-backdrop:not([hidden])')) return
     switch (payload) {
       case 'check-update': case 'about': case 'new': case 'open': case 'open-folder': case 'save': case 'save-as': case 'print':
         void act({ type: payload })

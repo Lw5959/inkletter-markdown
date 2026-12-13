@@ -3878,7 +3878,7 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
     await dialog.getByRole('button', { name: '关闭', exact: true }).click()
     await dialog.waitFor({ state: 'hidden' })
 
-    // 模拟原生子窗：确认 openDesktopWindow 在标题和弹窗写入后再触发 desktop_panel_show。
+    // 确认模态弹窗不再调用 window.open，仅非模态工具窗走原生子窗并等挂载就绪后再显示。
     await page.evaluate(`(async () => {
       const { openDesktopWindow } = await import('/src/ui/desktop-window.ts')
       window.__INKLETTER_DESKTOP_WINDOWS__ = true
@@ -3892,11 +3892,15 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
         removeEventListener() {},
       }
       const origOpen = window.open
-      window.open = () => fakeWin
+      let openCalls = 0
+      window.open = () => { openCalls++; return fakeWin }
       try {
-        const panel = document.createElement('div')
-        panel.textContent = 'panel'
-        const popup = openDesktopWindow(panel, { title: '关于墨笺', width: 560, height: 440, modal: true, onClose() {} })
+        const modalPanel = document.createElement('div')
+        window.__aboutQa.modalPopup = openDesktopWindow(modalPanel, { title: '关于墨笺', width: 560, height: 460, modal: true, onClose() {} })
+        window.__aboutQa.modalOpenCalls = openCalls
+        const toolPanel = document.createElement('div')
+        toolPanel.textContent = 'panel'
+        const popup = openDesktopWindow(toolPanel, { title: '插件市场', width: 1110, height: 750, onClose() {} })
         window.__aboutQa.titleBeforeShow = fakeDoc.title
         window.__aboutQa.shownBeforeTick = window.__aboutQa.shown.length
         window.__aboutQa.hasPopup = Boolean(popup)
@@ -3905,11 +3909,13 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
         delete window.__INKLETTER_DESKTOP_WINDOWS__
       }
     })()`)
+    expect(await page.evaluate('window.__aboutQa.modalPopup')).toBeNull()
+    expect(await page.evaluate('window.__aboutQa.modalOpenCalls')).toBe(0)
     expect(await page.evaluate('window.__aboutQa.hasPopup')).toBe(true)
-    expect(await page.evaluate('window.__aboutQa.titleBeforeShow')).toBe('关于墨笺')
+    expect(await page.evaluate('window.__aboutQa.titleBeforeShow')).toBe('插件市场')
     expect(await page.evaluate('window.__aboutQa.shownBeforeTick')).toBe(0)
     await expect.poll(() => page.evaluate('window.__aboutQa.shown.length')).toBe(1)
-    expect(await page.evaluate('window.__aboutQa.shown[0].title')).toBe('关于墨笺')
+    expect(await page.evaluate('window.__aboutQa.shown[0].title')).toBe('插件市场')
     await page.setViewportSize({ width: 1280, height: 800 })
   }, 15_000)
 })

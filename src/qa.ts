@@ -555,42 +555,37 @@ async function verifyWindows(ports: Ports, scenario: Case) {
     await until(() => plugins.closed)
 
     const decision = choose('关闭文档', '保留当前窗口的修改。', [{ label: '继续编辑', value: 'cancel', primary: true }])
-    const confirmation = opened.at(-1)!
-    check(confirmation !== plugins && confirmation.document.querySelector('dialog[open]'), '确认弹窗在独立窗口显示')
-    // GTK 首次布局在 window.open 返回之后，先等真实视口可读。
-    await until(() => confirmation.innerHeight > 0)
-    const confirmHeight = confirmation.innerHeight
-    button(confirmation.document, '继续编辑').click()
-    check(await decision === 'cancel', '子窗口归还确认结果')
+    const confirmation = document.querySelector<HTMLDialogElement>('dialog.app-dialog[open]')!
+    check(opened.length === 1 && !!confirmation, '确认弹窗在当前窗口内瞬开，不再触发 window.open')
+    const confirmHeight = Math.round(confirmation.getBoundingClientRect().height)
+    button(confirmation, '继续编辑').click()
+    check(await decision === 'cancel', '模态弹窗归还确认结果')
 
     ports.editor.replace(original.length, original.length, draft)
     for (const finish of ['继续编辑', '确认放弃']) {
-      const count = opened.length
       const attempt = ports.action({ type: 'reload' })
-      await until(() => opened.length === count + 1)
-      button(opened[count].document, '放弃更改').click()
-      await until(() => opened.length === count + 2)
+      await until(() => !!document.querySelector('dialog.app-dialog[open]'))
+      button(document.querySelector('dialog.app-dialog[open]')!, '放弃更改').click()
+      await until(() => Array.from(document.querySelectorAll('dialog.app-dialog[open]')).some(item => item.textContent?.includes(finish)))
       check(ports.text() === original + draft, '二次确认前正文仍保留')
-      button(opened[count + 1].document, finish).click()
+      button(document.querySelector('dialog.app-dialog[open]')!, finish).click()
       await attempt
       check(ports.text() === (finish === '确认放弃' ? original : original + draft), '放弃或取消按最终选择执行')
     }
+    check(opened.length === 1, '全部确认与二次确认弹窗均不新建原生子窗')
 
     showUpdate(async () => null)
-    const currentUpdate = opened.at(-1)!
-    check(currentUpdate !== confirmation, '更新另开原生窗口')
-    await until(() => currentUpdate.innerHeight > 0 &&
-      currentUpdate.document.querySelector('.yy-update-status h3')?.textContent === '已是最新版本')
-    const updateHeight = currentUpdate.innerHeight
-    const dismiss = button(currentUpdate.document, '关闭')
-    check(dismiss.getBoundingClientRect().bottom <= updateHeight, '紧凑窗口直接显示关闭按钮')
-    await until(async () => (await windows()).some(item => item.title === '软件更新'))
+    const currentUpdate = document.querySelector<HTMLDialogElement>('dialog.yy-update-dialog[open]')!
+    check(opened.length === 1 && !!currentUpdate, '软件更新在当前窗口内瞬开')
+    await until(() => currentUpdate.querySelector('.yy-update-status h3')?.textContent === '已是最新版本')
+    const updateHeight = Math.round(currentUpdate.getBoundingClientRect().height)
+    const dismiss = button(currentUpdate, '关闭')
+    check(dismiss.getBoundingClientRect().bottom <= currentUpdate.getBoundingClientRect().bottom + 1, '紧凑弹窗直接显示关闭按钮')
     dismiss.click()
-    // WebView 的 Window.closed 可能为真，系统仍显示残留的窗口。
-    await until(async () => !(await windows()).some(item => item.title === '软件更新'))
+    await until(() => !document.querySelector('dialog.yy-update-dialog[open]'))
     check(!document.getElementById('app')?.inert, '关闭更新后恢复文档操作')
-    check(confirmHeight > 0 && confirmHeight <= 172 && updateHeight > 0 && updateHeight <= 266,
-      `短确认及已是最新版本使用紧凑窗口（${confirmHeight}、${updateHeight}）`)
+    check(confirmHeight > 0 && confirmHeight <= 200 && updateHeight > 0 && updateHeight <= 340,
+      `短确认及已是最新版本使用紧凑对话框（${confirmHeight}、${updateHeight}）`)
 
     let firstCheck = true
     let automatic = false
@@ -602,52 +597,48 @@ async function verifyWindows(ports: Ports, scenario: Case) {
       enabled: () => automatic,
       save: async enabled => { automatic = enabled },
     })
-    const update = opened.at(-1)!
-    await until(() => !!update.document.querySelector('.yy-update-notes-body strong') && update.innerHeight > updateHeight)
-    const dialog = update.document.querySelector<HTMLDialogElement>('.yy-update-dialog')!
+    const dialog = document.querySelector<HTMLDialogElement>('dialog.yy-update-dialog[open]')!
+    await until(() => !!dialog.querySelector('.yy-update-notes-body strong'))
     const body = dialog.querySelector<HTMLElement>('.yy-update-body')!
     const checkbox = dialog.querySelector<HTMLInputElement>('.yy-update-automatic input')!
-    const close = button(update.document, '关闭')
-    const install = button(update.document, '安装更新')
+    const close = button(dialog, '关闭')
+    const install = button(dialog, '安装更新')
     check(checkbox.getBoundingClientRect().height <= 18 &&
       checkbox.parentElement!.getBoundingClientRect().height <= 24, '更新偏好使用正常大小的单行复选框')
     checkbox.click()
     await until(() => automatic)
     const footer = install.getBoundingClientRect().top
-    check(update.innerHeight <= 525 && body.scrollHeight > body.clientHeight &&
-      dialog.scrollHeight <= dialog.clientHeight + 1, '长发布说明只有内容区滚动')
+    const dialogRect = dialog.getBoundingClientRect()
+    check(body.scrollHeight > body.clientHeight && dialog.scrollHeight <= dialog.clientHeight + 1, '长发布说明只有内容区滚动')
     const paper = document.querySelector('.yy-paper')!
-    const updateBar = update.getComputedStyle(body, '::-webkit-scrollbar')
+    const updateBar = getComputedStyle(body, '::-webkit-scrollbar')
     check(updateBar.width === '8px' && updateBar.width === getComputedStyle(paper, '::-webkit-scrollbar').width,
-      '原生更新窗口与正文使用同样宽度的细滚动条')
+      '更新窗口与正文使用同样宽度的细滚动条')
     body.scrollTop = body.scrollHeight
-    check(body.scrollTop > 0 && close.getBoundingClientRect().bottom <= update.innerHeight &&
-      install.getBoundingClientRect().bottom <= update.innerHeight &&
+    check(body.scrollTop > 0 && close.getBoundingClientRect().bottom <= dialogRect.bottom + 1 &&
+      install.getBoundingClientRect().bottom <= dialogRect.bottom + 1 &&
       install.getBoundingClientRect().top === footer, '滚动时关闭和安装按钮始终可见')
-    panelHeights = { confirm: confirmHeight, latest: updateHeight, releaseNotes: update.innerHeight }
-    update.document.querySelector<HTMLButtonElement>('.yy-update-sources button[aria-pressed="false"]')!.click()
-    await until(() => update.document.querySelector('.yy-update-status h3')?.textContent === '已是最新版本' &&
-      Math.abs(update.innerHeight - updateHeight - 32) <= 2)
-    button(update.document, '关闭').click()
-    await until(async () => !(await windows()).some(item => item.label.startsWith('panel-')))
+    panelHeights = { confirm: confirmHeight, latest: updateHeight, releaseNotes: Math.round(dialogRect.height) }
+    dialog.querySelector<HTMLButtonElement>('.yy-update-sources button[aria-pressed="false"]')!.click()
+    await until(() => dialog.querySelector('.yy-update-status h3')?.textContent === '已是最新版本')
+    button(dialog, '关闭').click()
+    await until(() => !document.querySelector('dialog.yy-update-dialog[open]'))
 
+    const aboutStart = performance.now()
     showAbout()
-    const about = opened.at(-1)!
-    check(about !== update && about.document.querySelector('.yy-about-dialog[open]'), '关于在独立原生窗口显示')
-    await until(() => about.innerWidth > 0 && about.innerHeight > 0)
-    await until(async () => (await windows()).some(item => item.title === '关于墨笺'))
-    const aboutDialog = about.document.querySelector<HTMLDialogElement>('.yy-about-dialog')!
+    const aboutDialog = document.querySelector<HTMLDialogElement>('dialog.yy-about-dialog[open]')!
+    const aboutMs = Math.round(performance.now() - aboutStart)
+    check(opened.length === 1 && !!aboutDialog && aboutMs < 200, `关于在当前窗口内瞬开（${aboutMs}ms）`)
     const aboutBody = aboutDialog.querySelector<HTMLElement>('.yy-about-body')!
-    const aboutClose = button(about.document, '关闭')
-    check(about.innerWidth >= 540 && about.innerHeight >= 410,
-      `关于窗口尺寸充裕（${about.innerWidth}x${about.innerHeight}）`)
-    check(aboutDialog.scrollHeight <= aboutDialog.clientHeight + 1 &&
+    const aboutClose = button(aboutDialog, '关闭')
+    const aboutRect = aboutDialog.getBoundingClientRect()
+    check(aboutRect.width >= 520 && aboutDialog.scrollHeight <= aboutDialog.clientHeight + 1 &&
       aboutBody.scrollHeight <= aboutBody.clientHeight + 1 &&
-      aboutClose.getBoundingClientRect().bottom <= about.innerHeight,
-      '关于页面一屏完整展示且无垂直溢出')
+      aboutClose.getBoundingClientRect().bottom <= aboutRect.bottom + 1,
+      `关于页面宽敞且一屏完整无溢出（${Math.round(aboutRect.width)}x${Math.round(aboutRect.height)}）`)
     aboutClose.click()
-    await until(async () => !(await windows()).some(item => item.title === '关于墨笺'))
-    check(!document.getElementById('app')?.inert, '关闭关于窗口后恢复文档操作')
+    await until(() => !document.querySelector('dialog.yy-about-dialog[open]'))
+    check(!document.getElementById('app')?.inert, '关闭关于弹窗后恢复文档操作')
 
     check((await editorWindows()).length === 2 && ports.state.path?.endsWith('验收.md'), '关闭工具窗口保留两个文档窗口')
   } finally {

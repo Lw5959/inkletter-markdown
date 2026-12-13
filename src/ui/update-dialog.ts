@@ -69,10 +69,13 @@ function formatBytes(bytes: number) {
 /** 打开更新界面并立即检查，用户点击确认后才调用 apply。 */
 export function showUpdate(check: UpdateCheck, pages?: UpdatePages, preferences?: UpdatePreferences) {
   if (!pages && updateWindows.has(document)) {
-    updateWindows.get(document)?.ownerDocument.defaultView?.focus()
+    const existing = updateWindows.get(document)
+    existing?.ownerDocument.defaultView?.focus()
+    existing?.querySelector<HTMLElement>('button:not([hidden]):not([disabled])')?.focus({ preventScroll: true })
     return
   }
 
+  const previous = pages ? null : document.activeElement
   const dialog = pages ? null : el('dialog', { className: 'app-dialog yy-update-dialog', attrs: { 'aria-label': '软件更新' } })
   const panel = dialog ?? el('div', { className: 'yy-mobile-brief-page yy-update-page' })
   let popup: ReturnType<typeof openDesktopWindow> = null
@@ -88,6 +91,7 @@ export function showUpdate(check: UpdateCheck, pages?: UpdatePages, preferences?
     } else {
       if (dialog.open) dialog.close()
       dialog.remove()
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
     }
   }
   const current = el('p', { className: 'yy-update-version', text: '正在读取当前版本…' })
