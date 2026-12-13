@@ -31,9 +31,17 @@ export function openDesktopWindow(content: HTMLElement, options: Options) {
   doc.title = options.title
   doc.documentElement.lang = document.documentElement.lang || 'zh-CN'
   doc.documentElement.classList.add('yy-native-panel')
+  const styleLoads: Promise<void>[] = []
   for (const style of document.head.querySelectorAll('style, link[rel="stylesheet"]')) {
     const copy = doc.importNode(style, true)
-    if (style instanceof HTMLLinkElement) (copy as HTMLLinkElement).href = style.href
+    if (style instanceof HTMLLinkElement) {
+      const link = copy as HTMLLinkElement
+      link.href = style.href
+      styleLoads.push(new Promise<void>(resolve => {
+        link.addEventListener('load', () => resolve(), { once: true })
+        link.addEventListener('error', () => resolve(), { once: true })
+      }))
+    }
     doc.head.append(copy)
   }
   const syncTheme = () => {
@@ -78,6 +86,24 @@ export function openDesktopWindow(content: HTMLElement, options: Options) {
   void getCurrentWindow().listen<string>('inkletter:panel-closed', ({ payload }) => {
     if (payload === label) nativeClose()
   }).then(stop => { if (closed) stop(); else unlisten = stop }).catch(() => {})
+  // 等调用方完成 showModal 且样式表加载就绪后再显示原生子窗，避免弹出空白白屏窗体。
+  const reveal = () => {
+    if (!closed) void invoke('desktop_panel_show', { label, title: options.title }).catch(() => {})
+  }
+  void Promise.resolve().then(() => {
+    if (!styleLoads.length) {
+      reveal()
+      return
+    }
+    let timer = 0
+    void Promise.race([
+      Promise.all(styleLoads),
+      new Promise<void>(resolve => { timer = window.setTimeout(resolve, 180) }),
+    ]).finally(() => {
+      window.clearTimeout(timer)
+      reveal()
+    })
+  })
   return {
     child,
     host,

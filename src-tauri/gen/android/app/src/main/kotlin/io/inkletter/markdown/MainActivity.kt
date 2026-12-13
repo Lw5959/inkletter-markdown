@@ -1,6 +1,7 @@
 package io.inkletter.markdown
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
@@ -113,6 +114,9 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     surface = webView
+    val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    // 首屏样式加载前按系统夜间模式预填底色，避免 Android 深色模式冷启动闪白。
+    webView.setBackgroundColor(if (night) 0xFF212121.toInt() else 0xFFFFFFFF.toInt())
     // 由系统在实际重绘时选择高刷新档位，空闲时仍可由设备降频。
     if (Build.VERSION.SDK_INT >= 35) {
       webView.post {

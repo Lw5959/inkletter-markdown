@@ -20,6 +20,7 @@ import { createImagePreview } from './ui/image-preview'
 import { createPages } from './ui/pages'
 import { TABLE_COMMANDS } from './ui/shortcuts'
 import { showAutomaticUpdate, showUpdate, type UpdatePreferences, type UpdateSource } from './ui/update-dialog'
+import { showAbout } from './ui/about-dialog'
 import './ui/shell.css'
 import './ui/motion.css'
 import './mobile.css'
@@ -862,6 +863,7 @@ const mobileUpdatePreferences: UpdatePreferences = {
 const findMobileUpdate = (source: UpdateSource) => checkPublishedPackage({ source, beforeInstall: checkpoint })
 
 let updatePageOpen = false
+let aboutPageOpen = false
 
 function showMobileUpdate() {
   if (updatePageOpen) return
@@ -874,6 +876,19 @@ function showMobileUpdate() {
       })
     },
   }, mobileUpdatePreferences)
+}
+
+function showMobileAbout() {
+  if (aboutPageOpen) return
+  aboutPageOpen = true
+  showAbout({
+    open(label, contents, dispose) {
+      pages.push(label, contents, () => {
+        aboutPageOpen = false
+        dispose?.()
+      })
+    },
+  })
 }
 
 async function openService(page: MobileServicePage) {
@@ -1022,6 +1037,7 @@ function showActions() {
       scheduleCheckpoint()
     } },
     { label: '检查更新', icon: icons.refresh, action: showMobileUpdate },
+    { label: '关于', icon: icons.info, action: showMobileAbout },
   ])
 }
 

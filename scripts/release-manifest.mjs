@@ -19,7 +19,7 @@ const notes = notesFile ? await readFile(notesFile, 'utf8') : undefined
 const prefix = `Inkletter_${version}_`
 const targets = {
   'darwin-aarch64': 'macos-arm64.app.tar.gz', 'darwin-x86_64': 'macos-x64.app.tar.gz',
-  'windows-x86_64': 'windows-x64-setup.exe', 'linux-aarch64': 'linux-arm64.AppImage', 'linux-x86_64': 'linux-x64.AppImage',
+  'windows-x86_64': 'windows-x64-setup.exe',
 }
 const platforms = {}
 for (const [key, suffix] of Object.entries(targets)) {
@@ -29,7 +29,7 @@ for (const [key, suffix] of Object.entries(targets)) {
   platforms[key] = { signature, url: `https://github.com/${repository}/releases/download/${tag}/${asset}` }
 }
 
-const installable = ['linux-x64.deb', 'linux-arm64.deb', 'android-arm64.apk']
+const installable = ['android-arm64.apk']
 const minimum = ['macos-arm64.dmg', 'macos-x64.dmg', ...installable, ...Object.values(targets)]
 const files = (await readdir(output)).sort().filter(file => file.startsWith(prefix))
 for (const suffix of minimum) {

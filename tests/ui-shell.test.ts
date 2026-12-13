@@ -3810,8 +3810,85 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
       })
       await phone.locator('.yy-mobile-editor .yy-mobile-title').getByText('NEXT.md', { exact: true }).waitFor()
       expect(await phone.evaluate('window.__mobileLaunch.reads')).toBe(0)
+
+      // 移动端操作列表入口也可打开「关于」页面并展示作者与开源地址。
+      await phone.getByRole('button', { name: '更多操作', exact: true }).click()
+      await phone.getByRole('region', { name: '文档操作' }).getByRole('button', { name: '关于', exact: true }).click()
+      const aboutPage = phone.getByRole('region', { name: '关于墨笺' })
+      await aboutPage.waitFor()
+      expect(await aboutPage.innerText()).toContain('Lw (Lw5959)')
+      expect(await aboutPage.getByRole('link', { name: 'https://github.com/Lw5959/inkletter-markdown' }).isVisible()).toBe(true)
+      expect(await aboutPage.getByRole('link', { name: 'https://gitee.com/Lw5959/inkletter-markdown' }).isVisible()).toBe(true)
     } finally {
       await phone.close()
     }
+  }, 15_000)
+
+  it('帮助菜单提供「关于」展示作者与开源地址，原生子窗等挂载就绪后再显示', async () => {
+    await page.goto(`${baseUrl}/__ui_harness__`)
+    await page.evaluate(`(async () => {
+      const { mockIPC, mockWindows } = await import('/node_modules/@tauri-apps/api/mocks.js')
+      const state = window.__aboutQa = { visited: [], shown: [] }
+      mockWindows('main')
+      mockIPC((cmd, args) => {
+        if (cmd === 'settings_load') return { animations: false, autosave: false, theme: 'default' }
+        if (cmd === 'plugin:app|version') return '0.2.35'
+        if (cmd === 'visit_link') { state.visited.push(args.url); return null }
+        if (cmd === 'desktop_panel_show') { state.shown.push(args); return null }
+        if (cmd === 'theme_list' || cmd === 'plugin_list' || cmd === 'typora_theme_paths') return []
+        return null
+      }, { shouldMockEvents: true })
+      await import('/src/main.ts')
+    })()`)
+
+    await page.getByRole('menuitem', { name: '帮助', exact: true }).click()
+    const menu = page.getByRole('menu', { name: '帮助' })
+    await menu.getByRole('menuitem', { name: '检查更新…' }).waitFor()
+    await menu.getByRole('menuitem', { name: '关于', exact: true }).click()
+
+    const dialog = page.getByRole('dialog', { name: '关于墨笺' })
+    await dialog.waitFor()
+    expect(await dialog.innerText()).toContain('Lw (Lw5959)')
+    const github = dialog.getByRole('link', { name: 'https://github.com/Lw5959/inkletter-markdown' })
+    const gitee = dialog.getByRole('link', { name: 'https://gitee.com/Lw5959/inkletter-markdown' })
+    expect(await github.isVisible()).toBe(true)
+    expect(await gitee.isVisible()).toBe(true)
+    await github.click()
+    await expect.poll(() => page.evaluate('window.__aboutQa.visited')).toEqual(['https://github.com/Lw5959/inkletter-markdown'])
+    await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+    await dialog.waitFor({ state: 'hidden' })
+
+    // 模拟原生子窗：确认 openDesktopWindow 在标题和弹窗写入后再触发 desktop_panel_show。
+    await page.evaluate(`(async () => {
+      const { openDesktopWindow } = await import('/src/ui/desktop-window.ts')
+      window.__INKLETTER_DESKTOP_WINDOWS__ = true
+      const fakeDoc = document.implementation.createHTMLDocument('')
+      const fakeWin = {
+        document: fakeDoc,
+        closed: false,
+        focus() {},
+        close() { this.closed = true },
+        addEventListener() {},
+        removeEventListener() {},
+      }
+      const origOpen = window.open
+      window.open = () => fakeWin
+      try {
+        const panel = document.createElement('div')
+        panel.textContent = 'panel'
+        const popup = openDesktopWindow(panel, { title: '关于墨笺', width: 460, height: 320, modal: true, onClose() {} })
+        window.__aboutQa.titleBeforeShow = fakeDoc.title
+        window.__aboutQa.shownBeforeTick = window.__aboutQa.shown.length
+        window.__aboutQa.hasPopup = Boolean(popup)
+      } finally {
+        window.open = origOpen
+        delete window.__INKLETTER_DESKTOP_WINDOWS__
+      }
+    })()`)
+    expect(await page.evaluate('window.__aboutQa.hasPopup')).toBe(true)
+    expect(await page.evaluate('window.__aboutQa.titleBeforeShow')).toBe('关于墨笺')
+    expect(await page.evaluate('window.__aboutQa.shownBeforeTick')).toBe(0)
+    await expect.poll(() => page.evaluate('window.__aboutQa.shown.length')).toBe(1)
+    expect(await page.evaluate('window.__aboutQa.shown[0].title')).toBe('关于墨笺')
   }, 15_000)
 })

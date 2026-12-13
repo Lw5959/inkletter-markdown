@@ -37,6 +37,7 @@ export const icons = {
   arrowDown: `<svg ${SVG_ATTR}><path d="M8 3.5v9m-3.5-3.5L8 12.5 11.5 9"/></svg>`,
   stop: `<svg ${SVG_ATTR}><rect x="4" y="4" width="8" height="8" rx="1.2" fill="currentColor" stroke="none"/></svg>`,
   refresh: `<svg ${SVG_ATTR}><path d="M13 8a5 5 0 1 1-1.3-3.4M13 2.8v2.7h-2.7"/></svg>`,
+  info: `<svg ${SVG_ATTR}><circle cx="8" cy="8" r="5.5"/><path d="M8 7.3v3.5M8 5.1h.01"/></svg>`,
   lock: `<svg ${SVG_ATTR}><rect x="3.5" y="7" width="9" height="6.5" rx="1.3"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>`,
   plus: `<svg ${SVG_ATTR}><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>`,
   shield: `<svg ${SVG_ATTR}><path d="M8 2.2 13 4.3v3.5c0 3.1-2.1 5.2-5 6-2.9-.8-5-2.9-5-6V4.3L8 2.2z"/></svg>`,

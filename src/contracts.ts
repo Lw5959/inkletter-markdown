@@ -150,6 +150,7 @@ export type ShellAction =
   | { type: 'new' | 'open' | 'open-folder' | 'close-folder' | 'save' | 'save-as' | 'reload' | 'print' | 'import' | 'theme-import' | 'undo' | 'redo' | 'export-again' | 'copy-markdown' | 'copy-html' | 'cut' | 'paste' | 'paste-plain' | 'reopen' }
   | { type: 'markdown-default' }
   | { type: 'check-update' }
+  | { type: 'about' }
   | { type: 'open-path'; path: string; line?: number }
   | { type: 'open-recent'; path: string }
   | { type: 'new-window' }

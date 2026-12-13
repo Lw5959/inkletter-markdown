@@ -26,6 +26,7 @@ import { Protocol } from './mcp'
 import { bind, chooseHunks, relocate, suggestion } from './suggestions'
 import { checkPublishedPackage, type ReleaseInfo } from './release-updates'
 import { showAutomaticUpdate, showUpdate, type UpdatePreferences, type UpdateProgress, type UpdateSource } from './ui/update-dialog'
+import { showAbout } from './ui/about-dialog'
 import { officialPluginMarket, resolvePluginMarketSource } from './plugin-market-source'
 
 const markdownFilter = { name: 'Markdown', extensions: ['md', 'markdown', 'mdown', 'mkd', 'mkdn', 'mdwn', 'mdtxt', 'mdtext', 'text', 'txt', 'rmd', 'qmd', 'mdx'] }
@@ -117,9 +118,9 @@ const shell = mountShell(document.querySelector<HTMLElement>('#app')!, {
   onWindowAppearance: appearance => {
     void getCurrentWindow().setTheme(appearance).catch(error => console.error('窗口外观切换失败', error))
   },
-  onWindowBackground: macTitlebar ? color => {
+  onWindowBackground: color => {
     void getCurrentWindow().setBackgroundColor(color).catch(error => console.error('窗口背景色切换失败', error))
-  } : undefined,
+  },
 })
 // 桌面端启动默认收起左侧栏、不自动带出上次打开的文件夹，避免空白窗口闪现或残留旧目录。
 shell.setLeftOpen(false)
@@ -1058,6 +1059,7 @@ async function dispatch(action: ShellAction) {
       update(action.enabled ? '下次启动将恢复工作区和标签页' : '已关闭工作区恢复')
       break
     case 'check-update': checkAppUpdate(); break
+    case 'about': showAbout(); break
     case 'markdown-default': {
       const result = await invoke<'applied' | 'systemSettings' | 'finder'>('markdown_default')
       if (result === 'applied') update('墨笺已是 Markdown 的默认打开方式')
@@ -1928,7 +1930,7 @@ if (macTitlebar) {
   void getCurrentWebviewWindow().listen<string>('inkletter:menu-action', ({ payload }) => {
     if (document.querySelector<HTMLElement>('#app')?.inert) return
     switch (payload) {
-      case 'check-update': case 'new': case 'open': case 'open-folder': case 'save': case 'save-as': case 'print':
+      case 'check-update': case 'about': case 'new': case 'open': case 'open-folder': case 'save': case 'save-as': case 'print':
         void act({ type: payload })
     }
   }).catch(error => update(reason(error)))

@@ -233,14 +233,17 @@ export class MenuBar {
     }
 
     if (key === 'help') {
-      return [{
-        kind: 'item', label: '检查更新…', icon: icons.refresh,
-        onSelect: () => {
-          // 菜单项已移除，先把焦点放回入口，让对话框关闭后能恢复焦点。
-          this.triggers.get('help')?.focus()
-          this.ctx.dispatch({ type: 'check-update' })
-        },
-      }]
+      const openHelpDialog = (action: Extract<ShellAction, { type: 'check-update' | 'about' }>) => {
+        // 菜单项已移除，先把焦点放回入口，让对话框关闭后能恢复焦点；让菜单先提交关闭帧再打开原生子窗。
+        this.triggers.get('help')?.focus()
+        window.requestAnimationFrame(() => {
+          window.setTimeout(() => { void this.ctx.dispatch(action) }, 0)
+        })
+      }
+      return [
+        { kind: 'item', label: '检查更新…', icon: icons.refresh, onSelect: () => openHelpDialog({ type: 'check-update' }) },
+        { kind: 'item', label: '关于', icon: icons.info, onSelect: () => openHelpDialog({ type: 'about' }) },
+      ]
     }
 
     if (key === 'file') {

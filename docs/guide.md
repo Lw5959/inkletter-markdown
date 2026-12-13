@@ -4,7 +4,7 @@
 
 ## 第一次打开
 
-1. 从发布页下载你的系统对应的安装包。macOS 先在「关于本机」确认是 Apple 芯片还是 Intel。Windows 下载 x64 安装程序，Linux 按架构选 DEB 或 AppImage，Android 选 ARM64 APK。
+1. 从发布页下载你的系统对应的安装包。macOS 先在「关于本机」确认是 Apple 芯片还是 Intel。Windows 下载 x64 安装程序，Android 选 ARM64 APK。
 2. 打开墨笺，从「文件 → 打开文件…」选一份 `.md` 或 `.txt`。也可以从「文件 → 打开文件夹…」打开一整个笔记目录。
 3. 点击顶栏「实时」边看效果边编辑，点「源码」看完整 Markdown。两种视图共用光标、选区和撤销记录。macOS 可用 `⌘/` 切换，Windows、Linux 可用 `Ctrl+/`。
 4. 从「文件」菜单保存。关闭或重新载入有改动的文档时，墨笺会提示保存，也可以选择继续编辑。

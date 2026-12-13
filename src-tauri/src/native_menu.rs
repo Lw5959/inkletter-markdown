@@ -10,6 +10,10 @@ pub fn build(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
     let about = AboutMetadata {
         name: Some("墨笺".into()),
         version: Some(app.package_info().version.to_string()),
+        authors: Some(vec!["Lw (Lw5959)".into()]),
+        license: Some("MIT".into()),
+        website: Some("https://github.com/Lw5959/inkletter-markdown".into()),
+        website_label: Some("GitHub".into()),
         ..Default::default()
     };
     let application = SubmenuBuilder::new(app, "墨笺")
@@ -60,7 +64,9 @@ pub fn build(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
         .separator()
         .bring_all_to_front_with_text("将所有窗口移到前面")
         .build()?;
-    let help = SubmenuBuilder::with_id(app, HELP_SUBMENU_ID, "帮助").build()?;
+    let help = SubmenuBuilder::with_id(app, HELP_SUBMENU_ID, "帮助")
+        .text("about", "关于墨笺")
+        .build()?;
 
     Menu::with_items(app, &[&application, &file, &edit, &view, &window, &help])
 }
@@ -73,7 +79,7 @@ pub fn handle_event(app: &AppHandle<Wry>, event: MenuEvent) {
                 eprintln!("隐藏墨笺失败：{error}");
             }
         }
-        "check-update" | "new" | "open" | "open-folder" | "save" | "save-as" | "print" => {
+        "check-update" | "about" | "new" | "open" | "open-folder" | "save" | "save-as" | "print" => {
             let Some(window) = crate::windows::front_editor(app) else {
                 return;
             };

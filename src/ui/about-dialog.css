@@ -1,0 +1,120 @@
+.app-dialog.yy-about-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  box-sizing: border-box;
+  width: min(460px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  padding: clamp(16px, 4vw, 24px);
+  overflow: hidden;
+}
+
+.app-dialog.yy-about-dialog[open],
+.yy-about-page {
+  display: flex;
+  flex-direction: column;
+}
+
+.yy-native-panel .app-dialog.yy-about-dialog { overflow: hidden; }
+.yy-about-page { height: 100%; min-height: 0; overflow: hidden; }
+
+.yy-about-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.yy-about-header {
+  margin-bottom: 14px;
+}
+
+.yy-about-header > h3 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.4;
+}
+
+:is(.yy-about-dialog, .yy-about-page) .yy-about-version {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--yy-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+:is(.yy-about-dialog, .yy-about-page) .yy-about-summary {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--yy-ink-muted);
+}
+
+.yy-about-meta {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px 14px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--yy-chrome-subtle);
+  font-size: 13px;
+}
+
+.yy-about-meta > dt {
+  color: var(--yy-ink-muted);
+  white-space: nowrap;
+}
+
+.yy-about-meta > dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.yy-about-links {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.yy-about-link-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.yy-about-link-label {
+  font-size: 12px;
+  color: var(--yy-ink-muted);
+}
+
+.yy-about-link {
+  color: var(--yy-accent);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.yy-about-link:hover { text-decoration: underline; }
+.yy-about-link:focus-visible { outline: 2px solid var(--yy-accent); outline-offset: 1px; border-radius: 3px; }
+
+:is(.yy-about-dialog, .yy-about-page) .yy-about-notice {
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--yy-ink-muted);
+}
+
+:is(.yy-about-dialog, .yy-about-page) > .app-dialog-actions {
+  flex: none;
+  margin-top: 16px;
+}
+
+:is(.yy-about-dialog, .yy-about-page) > .app-dialog-actions:not(:has(> button:not([hidden]))) {
+  display: none;
+}
+
+.yy-about-dialog .app-dialog-actions button { font: inherit; }
+
+@media (pointer: coarse) {
+  .yy-about-dialog .app-dialog-actions button { min-height: 44px; }
+  .yy-about-link { display: inline-block; padding: 4px 0; }
+}

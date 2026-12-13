@@ -25,7 +25,6 @@
 | --- | --- |
 | macOS | Apple Silicon 选 `arm64.dmg`，Intel 选 `x64.dmg` |
 | Windows | x64 安装程序 |
-| Linux | x64 或 ARM64 的 DEB、AppImage |
 | Android | ARM64 APK，预览版 |
 
 从发布页选安装包。打开墨笺，选「文件 → 打开文件夹…」，再点左侧的 Markdown 或图片。编辑区右键可找格式、剪贴板和查找操作。 [GitHub 下载](https://github.com/Lw5959/inkletter-markdown/releases/latest) · [Gitee 下载](https://gitee.com/Lw5959/inkletter-markdown/releases) · [完整使用说明](docs/guide.md)

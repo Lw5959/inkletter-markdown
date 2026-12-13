@@ -23,9 +23,9 @@
 | macOS Apple Silicon | `pnpm tauri build --ci --target aarch64-apple-darwin --bundles app,dmg -- --locked` |
 | macOS Intel | `pnpm tauri build --ci --target x86_64-apple-darwin --bundles app,dmg -- --locked` |
 | Windows x64 | `pnpm tauri build --ci --target x86_64-pc-windows-msvc --bundles nsis -- --locked` |
-| Linux x64 | 在 x64 Debian 环境运行 `sh scripts/build-linux-local.sh -- --locked` |
-| Linux ARM64 | 在 ARM64 Debian 环境运行 `sh scripts/build-linux-local.sh -- --locked` |
 | Android ARM64 | `pnpm tauri android build --ci --apk --target aarch64` |
+
+自 0.2.35 起不再构建和发布 Linux 安装包。
 
 在 macOS 上交叉构建 Windows 包时，安装 `cargo-xwin` 和 Unix 版 `makensis`，使用 `sh scripts/build-windows-cross.sh --ci -- --locked`。`cargo-xwin` 0.23.0 如果提示 Windows SDK 10.0.26100 缺少 x64 头文件，可设置 `XWIN_SDK_VERSION=10.0.22621`。构建入口先编译 Windows 应用，再由 NSIS 严格编译固定版本的 Tauri 安装器模板。可用 `INKLETTER_NSIS_CACHE` 指定工具缓存。配置更新私钥时同时生成更新签名。Windows 系统级 Authenticode 签名使用独立的发布凭据。
 
@@ -40,9 +40,9 @@ Linux AppImage 使用 xz 压缩。先在有 Docker 的主机运行 `sh scripts/b
 ## 发布到 GitHub 和 Gitee
 
 1. 将安装包归入 `release/<版本号>/`，保留架构及扩展名。用 `node scripts/stage-desktop-release.mjs <bundle目录> <平台> <产物目录>` 整理桌面包。Android 包命名为 `Inkletter_<版本号>_android-arm64.apk`。
-2. 用 `node scripts/release-manifest.mjs <产物目录> v<版本号> Lw5959/inkletter-markdown <Gitee 清单目录> <发布说明.md>` 生成两套 `latest.json` 与 `SHA256SUMS`。为 0.2.26 旧仓库生成清单时，第三个参数和可选的第六个参数均使用 `Lw5959/yeyu`。清单保留 Markdown 原文，供墨笺的更新界面渲染。执行 `shasum -a 256 -c SHA256SUMS` 核对文件摘要，并用配置中的公钥核对五个桌面更新包的签名。
+2. 用 `node scripts/release-manifest.mjs <产物目录> v<版本号> Lw5959/inkletter-markdown <Gitee 清单目录> <发布说明.md>` 生成两套 `latest.json` 与 `SHA256SUMS`。为 0.2.26 旧仓库生成清单时，第三个参数和可选的第六个参数均使用 `Lw5959/yeyu`。清单保留 Markdown 原文，供墨笺的更新界面渲染。执行 `shasum -a 256 -c SHA256SUMS` 核对文件摘要，并用配置中的公钥核对三个桌面更新包的签名。
 3. 将源码和同一标签推到两个仓库。使用同一份 Markdown 创建两个站点的发行版，上传同一批安装包和签名，以及对应站点的清单。Gitee 的附件名须与清单中的文件名一致，单个附件须在 100 MB 以内。
 4. 用 `pnpm tauri signer sign --app-version <版本号> <Gitee 清单目录>/latest.json` 为 Gitee 清单签名。在 Gitee 的 `updates` 分支提交 `latest.json` 和 `latest.json.sig`。确认所有附件可匿名下载后，再推动这个分支，让客户端见到完整版本。
 5. 将完整的 GitHub Release 设为最新。从 GitHub 的 `releases/latest/download/latest.json` 和 Gitee 的 `raw/updates/latest.json` 回读版本，核对附件摘要与签名。
 
-应用内「检查更新」可选自动、GitHub 或 Gitee。自动会检查两个源，同版本下载失败时可切换。手动选择按指定的来源检查和下载。macOS、Windows 和 Linux AppImage 使用发布签名验证更新包。Linux DEB 和 Android 在墨笺里显示下载进度并核对 SHA-256。Gitee 上的 DEB 和 APK 摘要来自签名清单。Android 首次从墨笺安装时需要在系统设置中授权来源，返回后可继续安装。Linux 缺少关联的安装程序时，可将 DEB 保存到指定位置。
+应用内「检查更新」可选自动、GitHub 或 Gitee。自动会检查两个源，同版本下载失败时可切换。手动选择按指定的来源检查和下载。macOS 和 Windows 使用发布签名验证更新包。Android 在墨笺里显示下载进度并核对 SHA-256，Gitee 上的 APK 摘要来自签名清单。Android 首次从墨笺安装时需要在系统设置中授权来源，返回后可继续安装。

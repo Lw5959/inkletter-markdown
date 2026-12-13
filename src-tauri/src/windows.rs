@@ -258,11 +258,15 @@ fn create_editor(
                         .children
                         .insert(window.label().into(), owner.clone());
                 }
+                let panel_bg = match parent.theme() {
+                    Ok(tauri::Theme::Dark) => tauri::window::Color(33, 33, 33, 255),
+                    _ => tauri::window::Color(255, 255, 255, 255),
+                };
+                let _ = window.set_background_color(Some(panel_bg));
                 if let Some(monitor) = &monitor {
                     let _ = position_panel(&window, &parent, monitor);
                 }
-                let _ = window.show();
-                let _ = window.set_focus();
+                // 保持子窗隐藏，待前端写入标题、加载样式并打开对话框后再由 desktop_panel_show 展示。
                 NewWindowResponse::Create { window }
             })
             .build()
@@ -279,6 +283,12 @@ fn create_editor(
             return Err(err(error));
         }
     };
+    // 窗口创建即按系统明暗设置初始不透明底色，避免 macOS 透明标题栏仅露红绿灯及 Windows 深色冷启动闪白。
+    let initial_bg = match window.theme() {
+        Ok(tauri::Theme::Dark) => tauri::window::Color(33, 33, 33, 255),
+        _ => tauri::window::Color(255, 255, 255, 255),
+    };
+    let _ = window.set_background_color(Some(initial_bg));
     #[cfg(target_os = "macos")]
     crate::titlebar::sync_webview_on_resize(&window);
     #[cfg(target_os = "linux")]
@@ -508,6 +518,26 @@ fn owned_panel(window: &WebviewWindow, label: &str) -> Result<Option<WebviewWind
         Some(_) => Err("工具窗口属于另一份文档".into()),
         None => Ok(None),
     }
+}
+
+#[tauri::command]
+pub fn desktop_panel_show(
+    window: WebviewWindow,
+    label: String,
+    title: Option<String>,
+) -> Result<(), String> {
+    let Some(panel) = owned_panel(&window, &label)? else {
+        return Ok(());
+    };
+    if let Some(title) = title.filter(|value| !value.trim().is_empty()) {
+        let _ = panel.set_title(&title);
+    }
+    if let Some(monitor) = window.current_monitor().ok().flatten() {
+        let _ = position_panel(&panel, &window, &monitor);
+    }
+    panel.show().map_err(err)?;
+    panel.set_focus().map_err(err)?;
+    Ok(())
 }
 
 #[tauri::command]
