@@ -6,6 +6,14 @@
 - Chromium 和 WebKit 各通过 68 项测试。编辑器回归覆盖文首图表和块公式、跨行链接、单元格内编辑和打开链接、右键选中链接原文，以及触屏下编辑图片、打开链接和编辑保存图表。
 - Android 16 ARM64 模拟器安装调试 APK，通过系统文件选择器打开工作区。实测轻点图片、图表、公式和链接可展开源码，软键盘弹出后可修改图片说明和公式。保存后读回的文件保留 CRLF。展开链接后的 `↗` 触控区为 44 × 44 CSS px，点按可打开相对文档并跳到目标标题。
 
+## 0.2.34 安装包
+
+- 本版覆盖 Markdown 安全 HTML 块/行内实时预览与导出渲染、桌面端冷启动直开文件后端预读与并行启动，以及 Android 端 `ACTION_VIEW` 外部直开文档与净化器预热。TypeScript 检查、Vitest 单元与桌面/移动端直开用例、Rust 32 项测试、生产前端构建及 Chromium 浏览器回归均通过。
+- macOS Apple Silicon 和 Intel 的 DMG 均通过 `hdiutil verify`、只读挂载、`0.2.34` 版本、单架构二进制与严格临时签名校验；Windows x64 NSIS 安装包通过 `7z` 归档完整性检查。
+- Linux ARM64 与 x64 的 DEB 通过元数据校验；ARM64 AppImage 通过运行时 `--appimage-extract` 解包，x64 AppImage 校验 ELF/Squashfs 偏移并用 `unsquashfs` 解包，两者均确认 `AppRun`、`usr/bin/inkletter` 与 `APP` 更新标记。
+- Android ARM64 正式 APK 的 `versionCode` 为 2034，通过 16 KiB `zipalign` 与 v2/v3 签名校验，发布证书 SHA-256 指纹与 0.2.33 一致。
+- 5 个桌面更新包及 Gitee `latest.json` 均通过配置公钥的 Minisign 签名校验，GitHub 与 Gitee 两套 `SHA256SUMS` 全部核对通过。macOS 原生 Finder 双击、Intel Mac、Windows 桌面、Linux X11 窗口及 Android 真机/模拟器实测待验收。
+
 ## 0.2.33 安装包
 
 - macOS Apple Silicon 和 Intel 的 DMG 均可挂载，包内版本、架构和临时签名通过校验。Windows x64 的 NSIS 归档与更新签名通过校验，Windows 原生界面待验收。
