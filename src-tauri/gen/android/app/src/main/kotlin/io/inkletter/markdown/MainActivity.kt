@@ -1,5 +1,7 @@
 package io.inkletter.markdown
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Build
 import android.view.View
@@ -13,6 +15,9 @@ import app.tauri.plugin.JSObject
 
 class MainActivity : TauriActivity() {
   private var surface: WebView? = null
+  private val pendingOpenLock = Any()
+  private var pendingOpenUri: Uri? = null
+  private var pendingOpenFlags = 0
   private var interceptBack = false
   private var animateBack = false
   private var trackingBack = false
@@ -55,6 +60,28 @@ class MainActivity : TauriActivity() {
 
   internal var webInsets = JSObject().put("left", 0).put("top", 0).put("right", 0).put("bottom", 0)
     private set
+
+  private fun captureOpenIntent(incoming: Intent?) {
+    if (incoming?.action != Intent.ACTION_VIEW) return
+    val uri = incoming.data ?: return
+    if (uri.scheme != "content") return
+    val flags = incoming.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+    synchronized(pendingOpenLock) {
+      pendingOpenUri = uri
+      pendingOpenFlags = flags or Intent.FLAG_GRANT_READ_URI_PERMISSION
+    }
+    surface?.post {
+      surface?.evaluateJavascript("window.dispatchEvent(new Event('inkletter:android-open'))", null)
+    }
+  }
+
+  internal fun takePendingOpen(): Pair<Uri, Int>? = synchronized(pendingOpenLock) {
+    val uri = pendingOpenUri ?: return null
+    val flags = pendingOpenFlags
+    pendingOpenUri = null
+    pendingOpenFlags = 0
+    uri to flags
+  }
 
   internal fun setBackNavigation(enabled: Boolean, animated: Boolean) {
     if (!enabled || !animated) backCallback.handleOnBackCancelled()
@@ -102,6 +129,7 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    captureOpenIntent(intent)
     if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
     val content = findViewById<View>(android.R.id.content)
     // WebView 绘制在透明系统栏下。只由原生缩减键盘占用的高度，安全边距交给页面控件。
@@ -124,6 +152,12 @@ class MainActivity : TauriActivity() {
     ViewCompat.requestApplyInsets(content)
 
     onBackPressedDispatcher.addCallback(this, backCallback)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    captureOpenIntent(intent)
   }
 
   override fun onDestroy() {

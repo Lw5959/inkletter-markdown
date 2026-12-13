@@ -3761,4 +3761,57 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
     expect(Date.now() - started).toBeLessThan(1000)
     expect(await page.evaluate('window.__coldStart.openDocumentCalls')).toBe(0)
   }, 15_000)
+
+  it('移动端冷启动直开外部文档并渲染安全 HTML 块，热启动事件可立即切换', async () => {
+    const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+    try {
+      await phone.addInitScript(() => {
+        window.addEventListener('DOMContentLoaded', () => {
+          document.body.dataset.mobileInit = '1'
+        })
+      })
+      await phone.route(`${baseUrl}/mobile.html`, async route => {
+        const response = await route.fetch()
+        const body = await response.text()
+        await route.fulfill({ response, body })
+      })
+      await phone.addInitScript(`(async () => {
+        const { mockIPC } = await import('/node_modules/@tauri-apps/api/mocks.js')
+        const first = {
+          uri: 'content://files/README.md', name: 'README.md', version: '1', bom: false, writable: true,
+          text: '# 移动直开\\n\\n<p align="left"><b>简体中文</b> · <a href="https://example.org">English</a></p>',
+        }
+        const second = {
+          uri: 'content://files/NEXT.md', name: 'NEXT.md', version: '2', bom: false, writable: true,
+          text: '# 热启动切换',
+        }
+        const state = window.__mobileLaunch = { calls: 0, secondReady: false, reads: 0 }
+        mockIPC((cmd) => {
+          if (cmd === 'android_load_session') return { theme: 'default', animations: false, mode: 'live' }
+          if (cmd === 'android_insets') return { top: 0, bottom: 0, left: 0, right: 0 }
+          if (cmd === 'android_launch_document') {
+            state.calls++
+            if (state.calls === 1) return first
+            if (state.secondReady) { state.secondReady = false; return second }
+            return null
+          }
+          if (cmd === 'android_read') { state.reads++; return first }
+          return null
+        })
+      })()`)
+      await phone.goto(`${baseUrl}/mobile.html`)
+      await phone.locator('.yy-mobile-editor .yy-mobile-title').getByText('README.md', { exact: true }).waitFor()
+      await phone.locator('#write .live-html-block-preview a[href="https://example.org"]').waitFor()
+      expect(await phone.evaluate('window.__mobileLaunch.reads')).toBe(0)
+
+      await phone.evaluate(() => {
+        ;(window as unknown as Record<string, any>).__mobileLaunch.secondReady = true
+        window.dispatchEvent(new Event('inkletter:android-open'))
+      })
+      await phone.locator('.yy-mobile-editor .yy-mobile-title').getByText('NEXT.md', { exact: true }).waitFor()
+      expect(await phone.evaluate('window.__mobileLaunch.reads')).toBe(0)
+    } finally {
+      await phone.close()
+    }
+  }, 15_000)
 })

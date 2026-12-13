@@ -3,7 +3,7 @@ import { builtinThemes } from './builtin-themes'
 import type { DocumentPosition, EditorFormat, EditorMode, Presentation, Selection } from './contracts'
 import { count, find, lineOffset } from './document-tools'
 import { browseHistory, keepCurrentVersion } from './document-history'
-import { createEditor } from './editor'
+import { createEditor, warmRenderer } from './editor'
 import { assetPath, localImage, relativeReferences, relativeResource, rewriteReferences } from './images'
 import { safeUrl } from './editor/render'
 import { createMobileMotion } from './mobile-motion'
@@ -65,6 +65,8 @@ let documentId = 0
 let dirty = false
 let replacing = false
 let busy = false
+let started = false
+let pendingExternalOpen = false
 let revision = 0
 let timer = 0
 let pending = Promise.resolve()
@@ -384,6 +386,7 @@ function operate(action: () => Promise<unknown>) {
     landingList.inert = false
     for (const button of fileActions) button.disabled = false
     syncBackNavigation()
+    if (started && pendingExternalOpen) operate(drainLaunchDocuments)
   })
 }
 
@@ -1038,8 +1041,26 @@ async function showHistory() {
   refresh('已恢复历史版本，恢复前的正文已存入文档历史')
 }
 
+async function drainLaunchDocuments() {
+  for (;;) {
+    pendingExternalOpen = false
+    const doc = await invoke<Document | null>('android_launch_document').catch(() => null)
+    if (!doc) {
+      if (pendingExternalOpen) continue
+      break
+    }
+    await openUri(doc.uri, undefined, doc)
+    pages.closeAll()
+  }
+}
+
 async function start() {
-  const session = await invoke<Session | null>('android_load_session').catch(() => null)
+  // 预热净化器并与会话、外部直开文档并行拉取，缩短冷启动直开文件的首屏等待。
+  warmRenderer()
+  const [session, launchDoc] = await Promise.all([
+    invoke<Session | null>('android_load_session').catch(() => null),
+    invoke<Document | null>('android_launch_document').catch(() => null),
+  ])
   setTheme(session?.theme ?? 'default')
   setAnimations(session?.animations !== false)
   autoCheckUpdates = session?.autoCheckUpdates === true
@@ -1067,11 +1088,18 @@ async function start() {
     seenDrafts.add(key)
     return true
   }).reverse()
+  const directTab = launchDoc ? activeTab : undefined
+  if (launchDoc) {
+    // 直开文件优先上屏，不等待旧会话标签恢复完成。
+    restoringTabs = restoreTabs && Array.isArray(session?.tabs)
+    showDocument(launchDoc)
+  }
   if (restoreTabs && Array.isArray(session?.tabs)) {
     restoringTabs = true
     let missing = 0
     try {
       for (const tab of session.tabs) {
+        if (launchDoc && resourceKey(tab.uri) === resourceKey(launchDoc.uri)) continue
         const draft = recoveries.find(item => item.origin && resourceKey(item.origin.uri) === resourceKey(tab.uri))
         try {
           if (draft) {
@@ -1081,8 +1109,12 @@ async function start() {
           editor.restorePosition(tab.position)
         } catch { missing++ }
       }
-      const active = [...inactiveTabs].find(([, tab]) => tab.origin?.uri === session.activeUri)
-      if (active) displayTab(active[0])
+      if (directTab !== undefined) {
+        if (activeTab !== directTab && inactiveTabs.has(directTab)) displayTab(directTab)
+      } else {
+        const active = [...inactiveTabs].find(([, tab]) => tab.origin?.uri === session.activeUri)
+        if (active) displayTab(active[0])
+      }
     } finally { restoringTabs = false }
     await checkpoint()
     if (missing) {
@@ -1090,7 +1122,12 @@ async function start() {
     } else {
       refresh()
     }
-  } else refresh()
+  } else {
+    if (launchDoc) await checkpoint()
+    refresh()
+  }
+  started = true
+  if (pendingExternalOpen) await drainLaunchDocuments()
   void showAutomaticUpdate(findMobileUpdate, mobileUpdatePreferences, {
     open: (title, contents) => { if (!pages.active) pages.push(title, contents) },
   })
@@ -1152,6 +1189,10 @@ window.addEventListener('inkletter:android-back', event => {
   if (!action) return
   event.preventDefault()
   motion.commitBack(action)
+})
+window.addEventListener('inkletter:android-open', () => {
+  pendingExternalOpen = true
+  if (started) operate(drainLaunchDocuments)
 })
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'hidden') return

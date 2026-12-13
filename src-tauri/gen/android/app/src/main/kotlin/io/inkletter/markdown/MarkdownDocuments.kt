@@ -221,6 +221,23 @@ class MarkdownDocuments(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun takeLaunchUri(invoke: Invoke) {
+        val pending = (activity as? MainActivity)?.takePendingOpen()
+        if (pending == null) {
+            invoke.resolve(JSObject())
+            return
+        }
+        val (uri, flags) = pending
+        grants[uri] = (grants[uri] ?: 0) or flags
+        try {
+            activity.contentResolver.takePersistableUriPermission(uri, flags)
+        } catch (_: SecurityException) {
+            // 外部文件管理器仅授予临时权限时，保留本次会话的直接访问能力。
+        }
+        invoke.resolve(JSObject().put("uri", uri.toString()))
+    }
+
+    @Command
     fun insets(invoke: Invoke) {
         activity.runOnUiThread { invoke.resolve((activity as MainActivity).webInsets) }
     }

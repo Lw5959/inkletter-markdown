@@ -179,6 +179,25 @@ async fn android_read(uri: String, documents: State<'_, Documents>) -> Result<Do
 }
 
 #[tauri::command]
+async fn android_launch_document(
+    documents: State<'_, Documents>,
+) -> Result<Option<Document>, String> {
+    let picked: Picked = documents
+        .plugin
+        .run_mobile_plugin("takeLaunchUri", ())
+        .map_err(err)?;
+    let Some(uri) = picked.uri else {
+        return Ok(None);
+    };
+    let (mut file, info) = documents.descriptor(&uri, false)?;
+    let document =
+        tauri::async_runtime::spawn_blocking(move || snapshot(uri, info, read_bytes(&mut file)?))
+            .await
+            .map_err(err)??;
+    Ok(Some(document))
+}
+
+#[tauri::command]
 async fn android_image(uri: String, documents: State<'_, Documents>) -> Result<String, String> {
     let (mut file, info) = documents.descriptor(&uri, false)?;
     let mime = info
@@ -413,6 +432,7 @@ pub fn run() {
             android_workspace,
             android_print,
             android_read,
+            android_launch_document,
             android_image,
             android_ai_attachment,
             android_write,
