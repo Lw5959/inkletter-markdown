@@ -3844,6 +3844,14 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
     })()`)
 
     await expect.poll(() => page.evaluate('window.__aboutQa.readyCount')).toBe(1)
+    const editorOutlines = await page.evaluate(() => {
+      const nodes = ['.yy-paper', '#write', '.cm-editor', '.cm-scroller', '.cm-content']
+      return nodes.map(sel => {
+        const el = document.querySelector<HTMLElement>(sel)
+        return el ? getComputedStyle(el).outlineStyle : 'missing'
+      })
+    })
+    expect(editorOutlines).toEqual(['none', 'none', 'none', 'none', 'none'])
     await page.getByRole('menuitem', { name: '帮助', exact: true }).click()
     const menu = page.getByRole('menu', { name: '帮助' })
     await menu.getByRole('menuitem', { name: '检查更新…' }).waitFor()

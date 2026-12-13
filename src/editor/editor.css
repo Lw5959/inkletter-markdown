@@ -1,5 +1,11 @@
-/* CodeMirror 的源文本和实时视图沿用文档基础排版，滚动由外层文档容器处理。 */
-.document-theme #write .cm-editor.cm-focused { outline: none; }
+/* CodeMirror 的源文本和实时视图沿用文档基础排版，滚动由外层文档容器处理，并始终屏蔽系统焦点外框。 */
+.yy-paper.document-theme:is(:focus, :focus-visible),
+.document-theme #write:is(:focus, :focus-visible),
+.document-theme #write .cm-editor,
+.document-theme #write .cm-editor:is(.cm-focused, :focus, :focus-visible),
+.document-theme #write .cm-scroller:is(:focus, :focus-visible),
+.document-theme #write .cm-content,
+.document-theme #write .cm-content:is(:focus, :focus-visible) { outline: none; }
 .document-theme #write .cm-editor { height: auto; }
 .document-theme #write .cm-scroller { overflow: visible; font: inherit; }
 .document-theme #write[data-mode="source"] .cm-scroller { font: 13.5px/1.68 var(--font-monospace, var(--doc-mono)); }
