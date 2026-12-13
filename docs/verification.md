@@ -6,6 +6,13 @@
 - Chromium 和 WebKit 各通过 68 项测试。编辑器回归覆盖文首图表和块公式、跨行链接、单元格内编辑和打开链接、右键选中链接原文，以及触屏下编辑图片、打开链接和编辑保存图表。
 - Android 16 ARM64 模拟器安装调试 APK，通过系统文件选择器打开工作区。实测轻点图片、图表、公式和链接可展开源码，软键盘弹出后可修改图片说明和公式。保存后读回的文件保留 CRLF。展开链接后的 `↗` 触控区为 44 × 44 CSS px，点按可打开相对文档并跳到目标标题。
 
+## 0.2.35 安装包
+
+- 本版新增桌面顶栏「帮助 → 关于」、macOS 原生菜单及移动端「关于」页，优化 macOS/Windows 主窗口初始底色、原生子窗挂载就绪后再显示（`desktop_panel_show`）及 Android 深色启动底色，并自本版起停止构建和发布 Linux 安装包。TypeScript 检查、Vitest 8 个文件 72 项测试、Rust 单元测试和生产前端构建均通过。
+- macOS Apple Silicon 和 Intel 的 DMG 通过 `hdiutil verify`、只读挂载、`0.2.35` 版本、单架构二进制与严格临时签名校验；Windows x64 NSIS 安装包通过 `7z` 归档完整性检查。
+- Android ARM64 正式 APK 的 `versionCode` 为 2035，通过 16 KiB `zipalign` 与 v2/v3 签名校验，发布证书 SHA-256 指纹与此前版本一致。
+- 3 个桌面更新包及 Gitee `latest.json` 均通过配置公钥的 Minisign 签名校验，GitHub 与 Gitee 两套 `SHA256SUMS` 全部核对通过。macOS 原生界面、Intel Mac、Windows 桌面及 Android 真机/模拟器实测待验收。
+
 ## 0.2.34 安装包
 
 - 本版覆盖 Markdown 安全 HTML 块/行内实时预览与导出渲染、桌面端冷启动直开文件后端预读与并行启动，以及 Android 端 `ACTION_VIEW` 外部直开文档与净化器预热。TypeScript 检查、Vitest 单元与桌面/移动端直开用例、Rust 32 项测试、生产前端构建及 Chromium 浏览器回归均通过。
