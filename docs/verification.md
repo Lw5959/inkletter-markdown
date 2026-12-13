@@ -6,6 +6,13 @@
 - Chromium 和 WebKit 各通过 68 项测试。编辑器回归覆盖文首图表和块公式、跨行链接、单元格内编辑和打开链接、右键选中链接原文，以及触屏下编辑图片、打开链接和编辑保存图表。
 - Android 16 ARM64 模拟器安装调试 APK，通过系统文件选择器打开工作区。实测轻点图片、图表、公式和链接可展开源码，软键盘弹出后可修改图片说明和公式。保存后读回的文件保留 CRLF。展开链接后的 `↗` 触控区为 44 × 44 CSS px，点按可打开相对文档并跳到目标标题。
 
+## 0.2.37 安装包
+
+- 本版在 0.2.36 全窗口防白屏与「关于墨笺」放大（`560 × 460`）的基础上，静态清除文档编辑区各层节点（`.yy-paper`、`#write`、`.cm-editor`、`.cm-scroller`、`.cm-content`）在常态及 `:focus` / `:focus-visible` 下的系统默认蓝色焦点外框，避免空文档聚焦时出现类似单行输入框的蓝框。TypeScript 检查、Vitest 回归测试、Rust 单元测试和生产前端构建均通过。
+- macOS Apple Silicon 和 Intel 的 DMG 通过 `hdiutil verify`、只读挂载、`0.2.37` 版本、单架构二进制与严格临时签名校验；Windows x64 NSIS 安装包通过 `7z` 归档完整性检查。
+- Android ARM64 正式 APK 的 `versionCode` 为 2037，通过 16 KiB `zipalign` 与 v2/v3 签名校验，发布证书 SHA-256 指纹与此前版本一致。
+- 3 个桌面更新包及 Gitee `latest.json` 均通过配置公钥的 Minisign 签名校验，GitHub 与 Gitee 两套 `SHA256SUMS` 全部核对通过。Intel Mac、Windows 桌面及 Android 真机/模拟器实测待验收。
+
 ## 0.2.36 安装包
 
 - 本版修复桌面端主窗口与新建文档窗口启动白屏（默认隐藏待首帧就绪再展示，macOS 慢启动场景提供原生明暗匹配加载占位层）、修复 macOS 模态子窗提前弹出空白「墨笺」窗体的问题、优化全部原生子窗首帧绘制同步，并将「关于墨笺」窗口放大至 `560 × 460`。TypeScript 检查、Vitest 8 个文件 72 项测试、Rust 单元测试和生产前端构建均通过。
