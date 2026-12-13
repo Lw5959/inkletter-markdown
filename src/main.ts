@@ -1797,7 +1797,27 @@ async function restoreDesktop(recovery: Recovery | null, keepActive = false) {
   if (missing) update(`有 ${missing} 个文件或文件夹无法恢复，请重新打开`)
 }
 
+let windowRevealed = false
+function revealWindow() {
+  if (windowRevealed) return
+  windowRevealed = true
+  // 强制同步一次布局，再在下一绘制帧（或极短超时后）通知原生层展示文档窗口，避免隐藏窗口 rAF 被挂起。
+  void document.documentElement.offsetHeight
+  let done = false
+  const notify = () => {
+    if (done) return
+    done = true
+    void invoke('document_window_ready').catch(() => {})
+  }
+  const timer = window.setTimeout(notify, 32)
+  window.requestAnimationFrame(() => {
+    window.clearTimeout(timer)
+    notify()
+  })
+}
+
 async function startup(openListenerReady: Promise<unknown>) {
+  const revealFallback = window.setTimeout(revealWindow, 350)
   try {
     // 预热净化器并与首屏必需的偏好、恢复草稿、预读文件请求并行，避免直接打开文件被无关模块串行阻塞。
     warmRenderer()
@@ -1838,6 +1858,8 @@ async function startup(openListenerReady: Promise<unknown>) {
     protocol.configure(settings.mcp)
     applyTypingPreferences()
     update()
+    // 无冷启动直开文件时，在主题与外壳就绪后立即展示窗口；直开文件等首篇文档载入后再展示（最晚由 350ms 兜底）。
+    if (!initialRequest) revealWindow()
 
     // AI 会话、插件清单、Typora 主题扫描与标题栏材质在后台异步完成，不阻挡目标文件首屏展示。
     void refreshTyporaThemes().catch(() => {})
@@ -1858,6 +1880,7 @@ async function startup(openListenerReady: Promise<unknown>) {
       } finally {
         restoringSession = false
         await syncWindow()
+        revealWindow()
       }
     }
     if (recovery || hasSession) await restoreDesktop(recovery, openedDirect)
@@ -1869,6 +1892,9 @@ async function startup(openListenerReady: Promise<unknown>) {
   } catch (error) {
     loaded = true
     update(reason(error))
+  } finally {
+    window.clearTimeout(revealFallback)
+    revealWindow()
   }
   if (__INKLETTER_QA__) {
     void import('./qa').then(({ runNativeQa }) => runNativeQa({

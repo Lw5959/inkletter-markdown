@@ -158,6 +158,7 @@ fn main() {
             windows::desktop_panel_close,
             windows::desktop_panel_resize,
             windows::document_window_request,
+            windows::document_window_ready,
             windows::document_window_state,
             windows::document_window_new,
             windows::document_quit_cancel,

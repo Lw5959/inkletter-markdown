@@ -86,9 +86,28 @@ export function openDesktopWindow(content: HTMLElement, options: Options) {
   void getCurrentWindow().listen<string>('inkletter:panel-closed', ({ payload }) => {
     if (payload === label) nativeClose()
   }).then(stop => { if (closed) stop(); else unlisten = stop }).catch(() => {})
-  // 等调用方完成 showModal 且样式表加载就绪后再显示原生子窗，避免弹出空白白屏窗体。
+  // 等调用方完成 showModal、样式表加载并同步一次布局后再显示原生子窗，避免弹出空白白屏窗体。
   const reveal = () => {
-    if (!closed) void invoke('desktop_panel_show', { label, title: options.title }).catch(() => {})
+    if (closed) return
+    void doc.documentElement.offsetHeight
+    const show = () => {
+      if (!closed) void invoke('desktop_panel_show', { label, title: options.title }).catch(() => {})
+    }
+    if (typeof child.requestAnimationFrame === 'function') {
+      let settled = false
+      const done = () => {
+        if (settled) return
+        settled = true
+        show()
+      }
+      const frameTimer = window.setTimeout(done, 40)
+      child.requestAnimationFrame(() => {
+        window.clearTimeout(frameTimer)
+        done()
+      })
+    } else {
+      show()
+    }
   }
   void Promise.resolve().then(() => {
     if (!styleLoads.length) {
@@ -98,7 +117,7 @@ export function openDesktopWindow(content: HTMLElement, options: Options) {
     let timer = 0
     void Promise.race([
       Promise.all(styleLoads),
-      new Promise<void>(resolve => { timer = window.setTimeout(resolve, 180) }),
+      new Promise<void>(resolve => { timer = window.setTimeout(resolve, 400) }),
     ]).finally(() => {
       window.clearTimeout(timer)
       reveal()

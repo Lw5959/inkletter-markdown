@@ -70,12 +70,21 @@ struct Document {
     pending: Option<PendingOpen>,
     dirty: bool,
     ready: bool,
+    shown: bool,
+    painted: bool,
+}
+
+#[derive(Clone)]
+struct ChildWindow {
+    owner: String,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    modal: bool,
 }
 
 #[derive(Default)]
 struct Registry {
     documents: BTreeMap<String, Document>,
-    children: BTreeMap<String, String>,
+    children: BTreeMap<String, ChildWindow>,
     last_focused: Option<String>,
     closing_for_quit: Option<String>,
     started: bool,
@@ -185,6 +194,8 @@ fn create_editor(
         .cloned()
         .ok_or("缺少文档窗口配置")?;
     config.label = label.into();
+    // 新建文档窗口先保持隐藏，正常快速启动由首帧就绪直接展示；慢启动时由兜底定时器切到原生加载层。
+    config.visible = false;
     {
         let windows = app.state::<Windows>();
         let mut registry = windows.0.lock().map_err(err)?;
@@ -236,6 +247,7 @@ fn create_editor(
                         .on_document_title_changed(|window, title| {
                             let _ = window.set_title(&title);
                         });
+                #[cfg(not(target_os = "macos"))]
                 if modal {
                     // 需要阻止文档输入的窗口保留原生父子关系，独立工具仅登记文档归属。
                     let Ok(attached) = builder.parent(&parent) else {
@@ -254,9 +266,13 @@ fn create_editor(
                     return NewWindowResponse::Deny;
                 };
                 if let Ok(mut registry) = handle.state::<Windows>().0.lock() {
-                    registry
-                        .children
-                        .insert(window.label().into(), owner.clone());
+                    registry.children.insert(
+                        window.label().into(),
+                        ChildWindow {
+                            owner: owner.clone(),
+                            modal,
+                        },
+                    );
                 }
                 let panel_bg = match parent.theme() {
                     Ok(tauri::Theme::Dark) => tauri::window::Color(33, 33, 33, 255),
@@ -284,13 +300,46 @@ fn create_editor(
         }
     };
     // 窗口创建即按系统明暗设置初始不透明底色，避免 macOS 透明标题栏仅露红绿灯及 Windows 深色冷启动闪白。
-    let initial_bg = match window.theme() {
-        Ok(tauri::Theme::Dark) => tauri::window::Color(33, 33, 33, 255),
-        _ => tauri::window::Color(255, 255, 255, 255),
+    let dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
+    let initial_bg = if dark {
+        tauri::window::Color(33, 33, 33, 255)
+    } else {
+        tauri::window::Color(255, 255, 255, 255)
     };
     let _ = window.set_background_color(Some(initial_bg));
     #[cfg(target_os = "macos")]
     crate::titlebar::sync_webview_on_resize(&window);
+    {
+        let fallback_app = app.clone();
+        let fallback_label = label.to_owned();
+        let fallback_window = window.clone();
+        tauri::async_runtime::spawn(async move {
+            #[cfg(target_os = "macos")]
+            let delay = std::time::Duration::from_millis(320);
+            #[cfg(not(target_os = "macos"))]
+            let delay = std::time::Duration::from_millis(1200);
+            tokio::time::sleep(delay).await;
+            let should_show = {
+                let windows = fallback_app.state::<Windows>();
+                let Ok(mut registry) = windows.0.lock() else {
+                    return;
+                };
+                match registry.documents.get_mut(&fallback_label) {
+                    Some(doc) if !doc.painted && !doc.shown => {
+                        doc.shown = true;
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            if should_show {
+                #[cfg(target_os = "macos")]
+                crate::titlebar::show_loading_overlay(&fallback_window, dark);
+                let _ = fallback_window.show();
+                let _ = fallback_window.set_focus();
+            }
+        });
+    }
     #[cfg(target_os = "linux")]
     if panels {
         use webkit2gtk::{SettingsExt, WebViewExt};
@@ -411,7 +460,7 @@ fn open_path(
         return Err("请选择一个文档文件".into());
     }
     let title = file_name(&path);
-    let (label, create, update_title) = {
+    let (label, create, update_title, already_shown) = {
         let windows = app.state::<Windows>();
         let mut registry = windows.0.lock().map_err(err)?;
         if let Some((label, document)) = registry
@@ -429,7 +478,7 @@ fn open_path(
                     previous.abort();
                 }
             }
-            (label.clone(), false, false)
+            (label.clone(), false, false, document.shown)
         } else {
             let available =
                 |doc: &Document| doc.path.is_none() && !doc.dirty && doc.pending.is_none();
@@ -446,11 +495,12 @@ fn open_path(
             let label = label.map(str::to_owned).unwrap_or_else(document_label);
             // 先登记路径再创建窗口，两个来源同时打开同一文件时共享这次创建。
             let slot = registry.documents.entry(label.clone()).or_default();
+            let already_shown = slot.shown;
             slot.path = Some(path.clone());
             if let Some(previous) = slot.pending.replace(PendingOpen::new(path, line, true)) {
                 previous.abort();
             }
-            (label, create, !create)
+            (label, create, !create, already_shown)
         }
     };
     if create {
@@ -459,9 +509,11 @@ fn open_path(
         if update_title {
             let _ = window.set_title(&title);
         }
-        let _ = window.unminimize();
-        window.show().map_err(err)?;
-        window.set_focus().map_err(err)?;
+        if already_shown {
+            let _ = window.unminimize();
+            window.show().map_err(err)?;
+            window.set_focus().map_err(err)?;
+        }
         let _ = window.emit_to(&label, OPEN_EVENT, ());
     }
     Ok(())
@@ -476,14 +528,14 @@ pub fn on_window_event(label: &str, app: &AppHandle, event: &WindowEvent) {
         if matches!(event, WindowEvent::Focused(true)) {
             if registry.documents.contains_key(label) {
                 registry.last_focused = Some(label.into());
-            } else if let Some(parent) = registry.children.get(label) {
-                registry.last_focused = Some(parent.clone());
+            } else if let Some(child) = registry.children.get(label) {
+                registry.last_focused = Some(child.owner.clone());
             }
         }
         if !matches!(event, WindowEvent::Destroyed) {
             return;
         }
-        let owner = registry.children.remove(label);
+        let owner = registry.children.remove(label).map(|child| child.owner);
         registry.documents.remove(label);
         let advance = registry.closing_for_quit.as_deref() == Some(label);
         if advance {
@@ -492,7 +544,7 @@ pub fn on_window_event(label: &str, app: &AppHandle, event: &WindowEvent) {
         let children = registry
             .children
             .iter()
-            .filter(|(_, owner)| *owner == label)
+            .filter(|(_, child)| child.owner == label)
             .map(|(child, _)| child.clone())
             .collect::<Vec<_>>();
         (owner, children, advance)
@@ -510,14 +562,43 @@ pub fn on_window_event(label: &str, app: &AppHandle, event: &WindowEvent) {
     }
 }
 
-fn owned_panel(window: &WebviewWindow, label: &str) -> Result<Option<WebviewWindow>, String> {
+fn owned_panel(window: &WebviewWindow, label: &str) -> Result<Option<(WebviewWindow, bool)>, String> {
     let windows = window.state::<Windows>();
     let registry = windows.0.lock().map_err(err)?;
     match registry.children.get(label) {
-        Some(owner) if owner == window.label() => Ok(window.get_webview_window(label)),
+        Some(child) if child.owner == window.label() => Ok(window
+            .get_webview_window(label)
+            .map(|panel| (panel, child.modal))),
         Some(_) => Err("工具窗口属于另一份文档".into()),
         None => Ok(None),
     }
+}
+
+#[cfg(target_os = "macos")]
+fn attach_modal_parent(parent: &WebviewWindow, panel: &WebviewWindow) {
+    use objc2_app_kit::{NSWindow, NSWindowOrderingMode};
+    let parent_win = parent.clone();
+    let child_win = panel.clone();
+    // macOS 的 addChildWindow 会立即把隐藏子窗推到屏幕前台，必须延后到面板就绪显示时再挂载。
+    let _ = parent.run_on_main_thread(move || {
+        let Ok(parent_ptr) = parent_win.ns_window() else {
+            return;
+        };
+        let Ok(child_ptr) = child_win.ns_window() else {
+            return;
+        };
+        if let (Some(parent_ns), Some(child_ns)) = unsafe {
+            (
+                parent_ptr.cast::<NSWindow>().as_ref(),
+                child_ptr.cast::<NSWindow>().as_ref(),
+            )
+        } && child_ns.isVisible()
+            && child_ns.parentWindow().is_none()
+        {
+            unsafe { parent_ns.addChildWindow_ordered(child_ns, NSWindowOrderingMode::Above) };
+            child_ns.makeKeyAndOrderFront(None);
+        }
+    });
 }
 
 #[tauri::command]
@@ -526,7 +607,7 @@ pub fn desktop_panel_show(
     label: String,
     title: Option<String>,
 ) -> Result<(), String> {
-    let Some(panel) = owned_panel(&window, &label)? else {
+    let Some((panel, modal)) = owned_panel(&window, &label)? else {
         return Ok(());
     };
     if let Some(title) = title.filter(|value| !value.trim().is_empty()) {
@@ -536,13 +617,19 @@ pub fn desktop_panel_show(
         let _ = position_panel(&panel, &window, &monitor);
     }
     panel.show().map_err(err)?;
+    #[cfg(target_os = "macos")]
+    if modal {
+        attach_modal_parent(&window, &panel);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = modal;
     panel.set_focus().map_err(err)?;
     Ok(())
 }
 
 #[tauri::command]
 pub fn desktop_panel_close(window: WebviewWindow, label: String) -> Result<(), String> {
-    if let Some(panel) = owned_panel(&window, &label)? {
+    if let Some((panel, _)) = owned_panel(&window, &label)? {
         // WebView 关闭页面后，系统窗口仍可能存在。需要销毁对应的原生窗口。
         panel.destroy().map_err(err)?;
     }
@@ -558,7 +645,7 @@ pub fn desktop_panel_resize(
     if !(1..=4096).contains(&height) {
         return Err("窗口高度超出范围".into());
     }
-    let Some(panel) = owned_panel(&window, &label)? else {
+    let Some((panel, _)) = owned_panel(&window, &label)? else {
         return Ok(());
     };
     let scale = panel.scale_factor().map_err(err)?;
@@ -660,6 +747,31 @@ pub async fn document_windows_open(
         line,
         reuse.then_some(window.label()),
     )
+}
+
+#[tauri::command]
+pub fn document_window_ready(
+    window: WebviewWindow,
+    windows: tauri::State<'_, Windows>,
+) -> Result<(), String> {
+    let need_show = {
+        let mut registry = windows.0.lock().map_err(err)?;
+        if let Some(document) = registry.documents.get_mut(window.label()) {
+            document.painted = true;
+            let was_shown = document.shown;
+            document.shown = true;
+            !was_shown
+        } else {
+            true
+        }
+    };
+    #[cfg(target_os = "macos")]
+    crate::titlebar::hide_loading_overlay(&window);
+    if need_show {
+        window.show().map_err(err)?;
+        window.set_focus().map_err(err)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]

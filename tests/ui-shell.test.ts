@@ -3824,23 +3824,26 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
     }
   }, 15_000)
 
-  it('帮助菜单提供「关于」展示作者与开源地址，原生子窗等挂载就绪后再显示', async () => {
+  it('帮助菜单提供「关于」展示作者与开源地址，主窗与原生子窗均等首帧就绪后再显示', async () => {
+    await page.setViewportSize({ width: 560, height: 440 })
     await page.goto(`${baseUrl}/__ui_harness__`)
     await page.evaluate(`(async () => {
       const { mockIPC, mockWindows } = await import('/node_modules/@tauri-apps/api/mocks.js')
-      const state = window.__aboutQa = { visited: [], shown: [] }
+      const state = window.__aboutQa = { visited: [], shown: [], readyCount: 0 }
       mockWindows('main')
       mockIPC((cmd, args) => {
         if (cmd === 'settings_load') return { animations: false, autosave: false, theme: 'default' }
         if (cmd === 'plugin:app|version') return '0.2.35'
         if (cmd === 'visit_link') { state.visited.push(args.url); return null }
         if (cmd === 'desktop_panel_show') { state.shown.push(args); return null }
+        if (cmd === 'document_window_ready') { state.readyCount++; return null }
         if (cmd === 'theme_list' || cmd === 'plugin_list' || cmd === 'typora_theme_paths') return []
         return null
       }, { shouldMockEvents: true })
       await import('/src/main.ts')
     })()`)
 
+    await expect.poll(() => page.evaluate('window.__aboutQa.readyCount')).toBe(1)
     await page.getByRole('menuitem', { name: '帮助', exact: true }).click()
     const menu = page.getByRole('menu', { name: '帮助' })
     await menu.getByRole('menuitem', { name: '检查更新…' }).waitFor()
@@ -3849,6 +3852,15 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
     const dialog = page.getByRole('dialog', { name: '关于墨笺' })
     await dialog.waitFor()
     expect(await dialog.innerText()).toContain('Lw (Lw5959)')
+    const fit = await dialog.evaluate(el => {
+      const body = el.querySelector<HTMLElement>('.yy-about-body')!
+      return {
+        dialogOverflow: el.scrollHeight - el.clientHeight,
+        bodyOverflow: body.scrollHeight - body.clientHeight,
+      }
+    })
+    expect(fit.dialogOverflow).toBeLessThanOrEqual(1)
+    expect(fit.bodyOverflow).toBeLessThanOrEqual(1)
     const github = dialog.getByRole('link', { name: 'https://github.com/Lw5959/inkletter-markdown' })
     const gitee = dialog.getByRole('link', { name: 'https://gitee.com/Lw5959/inkletter-markdown' })
     expect(await github.isVisible()).toBe(true)
@@ -3876,7 +3888,7 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
       try {
         const panel = document.createElement('div')
         panel.textContent = 'panel'
-        const popup = openDesktopWindow(panel, { title: '关于墨笺', width: 460, height: 320, modal: true, onClose() {} })
+        const popup = openDesktopWindow(panel, { title: '关于墨笺', width: 560, height: 440, modal: true, onClose() {} })
         window.__aboutQa.titleBeforeShow = fakeDoc.title
         window.__aboutQa.shownBeforeTick = window.__aboutQa.shown.length
         window.__aboutQa.hasPopup = Boolean(popup)
@@ -3890,5 +3902,6 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
     expect(await page.evaluate('window.__aboutQa.shownBeforeTick')).toBe(0)
     await expect.poll(() => page.evaluate('window.__aboutQa.shown.length')).toBe(1)
     expect(await page.evaluate('window.__aboutQa.shown[0].title')).toBe('关于墨笺')
+    await page.setViewportSize({ width: 1280, height: 800 })
   }, 15_000)
 })

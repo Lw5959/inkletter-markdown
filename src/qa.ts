@@ -9,6 +9,7 @@ import { aiTasks } from './ai-prompts'
 import { readTyporaProfiles, typoraThemeKey } from './typora'
 import { choose } from './dialogs'
 import { showUpdate } from './ui/update-dialog'
+import { showAbout } from './ui/about-dialog'
 
 type Case = {
   phase: 'full' | 'recover' | 'measure' | 'titlebar' | 'opencode' | 'windows' | 'recover-windows' | 'writing-live' | 'finder-open' | 'vault' | 'vault-recover'
@@ -629,6 +630,25 @@ async function verifyWindows(ports: Ports, scenario: Case) {
       Math.abs(update.innerHeight - updateHeight - 32) <= 2)
     button(update.document, '关闭').click()
     await until(async () => !(await windows()).some(item => item.label.startsWith('panel-')))
+
+    showAbout()
+    const about = opened.at(-1)!
+    check(about !== update && about.document.querySelector('.yy-about-dialog[open]'), '关于在独立原生窗口显示')
+    await until(() => about.innerWidth > 0 && about.innerHeight > 0)
+    await until(async () => (await windows()).some(item => item.title === '关于墨笺'))
+    const aboutDialog = about.document.querySelector<HTMLDialogElement>('.yy-about-dialog')!
+    const aboutBody = aboutDialog.querySelector<HTMLElement>('.yy-about-body')!
+    const aboutClose = button(about.document, '关闭')
+    check(about.innerWidth >= 540 && about.innerHeight >= 410,
+      `关于窗口尺寸充裕（${about.innerWidth}x${about.innerHeight}）`)
+    check(aboutDialog.scrollHeight <= aboutDialog.clientHeight + 1 &&
+      aboutBody.scrollHeight <= aboutBody.clientHeight + 1 &&
+      aboutClose.getBoundingClientRect().bottom <= about.innerHeight,
+      '关于页面一屏完整展示且无垂直溢出')
+    aboutClose.click()
+    await until(async () => !(await windows()).some(item => item.title === '关于墨笺'))
+    check(!document.getElementById('app')?.inert, '关闭关于窗口后恢复文档操作')
+
     check((await editorWindows()).length === 2 && ports.state.path?.endsWith('验收.md'), '关闭工具窗口保留两个文档窗口')
   } finally {
     window.open = originalOpen

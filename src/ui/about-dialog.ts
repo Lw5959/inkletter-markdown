@@ -118,7 +118,7 @@ export function showAbout(pages?: AboutPages) {
       event.preventDefault()
       closeDialog()
     })
-    popup = openDesktopWindow(dialog, { title: '关于墨笺', width: 460, height: 320, modal: true, onClose: closeDialog })
+    popup = openDesktopWindow(dialog, { title: '关于墨笺', width: 560, height: 460, modal: true, onClose: closeDialog })
     if (!popup) {
       dismissOnBackdrop(dialog)
       document.body.append(dialog)

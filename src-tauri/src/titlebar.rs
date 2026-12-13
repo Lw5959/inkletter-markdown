@@ -419,6 +419,146 @@ pub async fn titlebar_apply(
     receiver.await.map_err(err)?
 }
 
+/// 慢启动（如系统 Launch Services 阻塞）时在主/文档窗口上显示主题匹配的原生加载占位层，避免裸露空白窗体。
+pub fn show_loading_overlay(window: &WebviewWindow, dark: bool) {
+    let _ = window.with_webview(move |webview| {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let Some(ns_window) = (unsafe { webview.ns_window().cast::<NSWindow>().as_ref() }) else {
+            return;
+        };
+        let Some(root) = ns_window.contentView() else {
+            return;
+        };
+        let marker = ns_string!("io.inkletter.loading");
+        for view in &root.subviews() {
+            if view.identifier().as_deref() == Some(marker) {
+                return;
+            }
+        }
+        let bounds = root.bounds();
+        let overlay = NSView::initWithFrame(NSView::alloc(mtm), bounds);
+        overlay.setAutoresizingMask(Resize::ViewWidthSizable | Resize::ViewHeightSizable);
+        overlay.setIdentifier(Some(marker));
+        overlay.setWantsLayer(true);
+        if let Some(color_cls) = AnyClass::get(c"NSColor") {
+            let (r, g, b) = if dark {
+                (33.0_f64 / 255.0, 33.0_f64 / 255.0, 33.0_f64 / 255.0)
+            } else {
+                (1.0_f64, 1.0_f64, 1.0_f64)
+            };
+            unsafe {
+                let ns_color: *mut AnyObject = msg_send![
+                    color_cls,
+                    colorWithSRGBRed: r,
+                    green: g,
+                    blue: b,
+                    alpha: 1.0_f64
+                ];
+                let layer: *mut AnyObject = msg_send![&*overlay, layer];
+                if !ns_color.is_null() && !layer.is_null() {
+                    let cg_color: *mut AnyObject = msg_send![ns_color, CGColor];
+                    let _: () = msg_send![layer, setBackgroundColor: cg_color];
+                }
+            }
+        }
+
+        let box_w = 240.0_f64;
+        let box_h = 136.0_f64;
+        let center = NSView::initWithFrame(
+            NSView::alloc(mtm),
+            NSRect::new(
+                NSPoint::new(
+                    ((bounds.size.width - box_w) / 2.0).round(),
+                    ((bounds.size.height - box_h) / 2.0).round(),
+                ),
+                NSSize::new(box_w, box_h),
+            ),
+        );
+        center.setAutoresizingMask(
+            Resize::ViewMinXMargin
+                | Resize::ViewMaxXMargin
+                | Resize::ViewMinYMargin
+                | Resize::ViewMaxYMargin,
+        );
+
+        if let (Some(app_cls), Some(img_view_cls)) =
+            (AnyClass::get(c"NSApplication"), AnyClass::get(c"NSImageView"))
+        {
+            unsafe {
+                let shared_app: *mut AnyObject = msg_send![app_cls, sharedApplication];
+                let icon: *mut AnyObject = if shared_app.is_null() {
+                    std::ptr::null_mut()
+                } else {
+                    msg_send![shared_app, applicationIconImage]
+                };
+                if !icon.is_null() {
+                    let view: Retained<NSView> = msg_send![img_view_cls, new];
+                    view.setFrame(NSRect::new(NSPoint::new(88.0, 68.0), NSSize::new(64.0, 64.0)));
+                    let _: () = msg_send![&*view, setImage: icon];
+                    center.addSubview(&view);
+                }
+            }
+        }
+
+        if let Some(spinner_cls) = AnyClass::get(c"NSProgressIndicator") {
+            unsafe {
+                let spinner: Retained<NSView> = msg_send![spinner_cls, new];
+                spinner.setFrame(NSRect::new(NSPoint::new(110.0, 36.0), NSSize::new(20.0, 20.0)));
+                let _: () = msg_send![&*spinner, setStyle: 1_usize];
+                let _: () = msg_send![&*spinner, setControlSize: 1_usize];
+                let _: () = msg_send![&*spinner, setIndeterminate: true];
+                let _: () = msg_send![&*spinner, startAnimation: std::ptr::null::<AnyObject>()];
+                center.addSubview(&spinner);
+            }
+        }
+
+        if let Some(label_cls) = AnyClass::get(c"NSTextField") {
+            unsafe {
+                let label: Option<Retained<NSView>> =
+                    msg_send![label_cls, labelWithString: ns_string!("正在启动墨笺…")];
+                if let Some(label) = label {
+                    if let Some(color_cls) = AnyClass::get(c"NSColor") {
+                        let text_color: *mut AnyObject = msg_send![color_cls, secondaryLabelColor];
+                        if !text_color.is_null() {
+                            let _: () = msg_send![&*label, setTextColor: text_color];
+                        }
+                    }
+                    let _: () = msg_send![&*label, sizeToFit];
+                    let size = label.frame().size;
+                    label.setFrame(NSRect::new(
+                        NSPoint::new(((box_w - size.width) / 2.0).round(), 8.0),
+                        size,
+                    ));
+                    center.addSubview(&label);
+                }
+            }
+        }
+
+        overlay.addSubview(&center);
+        root.addSubview_positioned_relativeTo(&overlay, NSWindowOrderingMode::Above, None);
+    });
+}
+
+/// 前端首帧就绪后移除原生加载占位层。
+pub fn hide_loading_overlay(window: &WebviewWindow) {
+    let _ = window.with_webview(move |webview| {
+        let Some(ns_window) = (unsafe { webview.ns_window().cast::<NSWindow>().as_ref() }) else {
+            return;
+        };
+        let Some(root) = ns_window.contentView() else {
+            return;
+        };
+        let marker = ns_string!("io.inkletter.loading");
+        for view in &root.subviews() {
+            if view.identifier().as_deref() == Some(marker) {
+                view.removeFromSuperview();
+            }
+        }
+    });
+}
+
 #[cfg(feature = "qa")]
 #[tauri::command]
 pub async fn qa_titlebar(

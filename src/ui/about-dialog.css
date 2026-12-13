@@ -4,9 +4,9 @@
   margin: auto;
   height: fit-content;
   box-sizing: border-box;
-  width: min(460px, calc(100% - 24px));
+  width: min(560px, calc(100% - 24px));
   max-height: calc(100% - 24px);
-  padding: clamp(16px, 4vw, 24px);
+  padding: clamp(20px, 4vw, 26px);
   overflow: hidden;
 }
 
@@ -27,17 +27,17 @@
 }
 
 .yy-about-header {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .yy-about-header > h3 {
   margin: 0;
-  font-size: 17px;
+  font-size: 18px;
   line-height: 1.4;
 }
 
 :is(.yy-about-dialog, .yy-about-page) .yy-about-version {
-  margin: 2px 0 0;
+  margin: 4px 0 0;
   font-size: 13px;
   color: var(--yy-ink-muted);
   font-variant-numeric: tabular-nums;
@@ -45,19 +45,19 @@
 
 :is(.yy-about-dialog, .yy-about-page) .yy-about-summary {
   margin: 8px 0 0;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--yy-ink-muted);
 }
 
 .yy-about-meta {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 10px 14px;
+  gap: 12px 18px;
   margin: 0;
-  padding: 12px 14px;
+  padding: 14px 16px;
   border-radius: 8px;
   background: var(--yy-chrome-subtle);
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .yy-about-meta > dt {
