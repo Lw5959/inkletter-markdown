@@ -3695,4 +3695,70 @@ describe.skipIf(!hasBrowser)('页屿桌面界面浏览器集成验证', () => {
     const countAfterDestroy = await page.evaluate(() => (window as unknown as Record<string, any>).__test.actions.length)
     expect(countAfterDestroy).toBe(summary.countBeforeDestroy)
   })
+
+  it('冷启动直开文件直接消费后端预读快照，不被 AI、插件或主题列表阻塞，且即时响应后续外部打开事件', async () => {
+    await page.goto(`${baseUrl}/__ui_harness__`)
+    await page.evaluate(`(async () => {
+      const { mockIPC, mockWindows } = await import('/node_modules/@tauri-apps/api/mocks.js')
+      const firstPath = '/ws/README.md'
+      const secondPath = '/ws/README.en.md'
+      const stats = window.__coldStart = { openDocumentCalls: 0, releasePending: null, pendingSecond: false }
+      let initialReturned = false
+      const never = () => new Promise(() => {})
+      mockWindows('main')
+      mockIPC((cmd, args) => {
+        switch (cmd) {
+          case 'settings_load': return { animations: false, autosave: false, theme: 'default' }
+          // 刻意挂起非首屏必需的 AI、插件、主题与标题栏任务，验证直开文件完全不被阻塞。
+          case 'theme_list':
+          case 'plugin_list':
+          case 'typora_theme_paths':
+          case 'ai_settings':
+          case 'ai_conversations':
+          case 'titlebar_apply':
+            return never()
+          case 'document_window_request':
+            if (!initialReturned) {
+              initialReturned = true
+              return {
+                path: firstPath,
+                file: {
+                  path: firstPath, name: 'README.md', version: 'v1', bom: false,
+                  text: '# 冷启动直开\\n\\n<p align="left"><b>简体中文</b> · <a href="README.en.md">English</a></p>',
+                },
+              }
+            }
+            if (stats.pendingSecond) {
+              stats.pendingSecond = false
+              return {
+                path: secondPath,
+                file: { path: secondPath, name: 'README.en.md', version: 'v2', bom: false, text: '# Second File' },
+              }
+            }
+            return null
+          case 'open_document':
+            stats.openDocumentCalls++
+            return { path: args.path, name: 'fallback.md', text: '# fallback', version: 'v0', bom: false }
+          case 'settings_recent': return [args.path]
+          case 'document_version': return 'v1'
+          default: return null
+        }
+      }, { shouldMockEvents: true })
+      await import('/src/main.ts')
+    })()`)
+    await page.locator('.yy-doc-title-text').getByText('README.md', { exact: true }).waitFor()
+    await page.locator('#write .live-html-block-preview a[href="README.en.md"]').waitFor()
+    expect(await page.evaluate('window.__coldStart.openDocumentCalls')).toBe(0)
+
+    // 模拟 macOS Finder 在启动后派发 inkletter:document-open，验证无需等待 1.65s 定时轮询即刻切换。
+    const started = Date.now()
+    await page.evaluate(`(async () => {
+      const { emit } = await import('/node_modules/@tauri-apps/api/event.js')
+      window.__coldStart.pendingSecond = true
+      await emit('inkletter:document-open', null)
+    })()`)
+    await page.locator('.yy-doc-title-text').getByText('README.en.md', { exact: true }).waitFor()
+    expect(Date.now() - started).toBeLessThan(1000)
+    expect(await page.evaluate('window.__coldStart.openDocumentCalls')).toBe(0)
+  }, 15_000)
 })

@@ -17,7 +17,7 @@ import { frontMatter } from './front-matter'
 import './document.css'
 import './editor.css'
 
-export { renderMarkdown } from './render'
+export { renderMarkdown, warmRenderer } from './render'
 
 const outlineParser = parser.configure(markdownSyntax)
 const presentationDefaults = { focus: false, typewriter: false, spellcheck: false }
@@ -131,8 +131,9 @@ export function createEditor(host: HTMLElement, options: EditorOptions): Editor 
     const position = point ? view.posAtCoords(point, false) : selection.head
     const preview = target.closest<HTMLElement>('.live-media-preview')
     const diagram = target.closest<HTMLElement>('.live-diagram-preview[tabindex]')
+    const htmlBlock = target.closest<HTMLElement>('.live-html-block-preview')
     const image = target.closest<HTMLImageElement>('img[src]') ?? target.closest('.live-image-preview')?.querySelector('img[src]')
-    if (position != null && point && !preview && !diagram && !state.readOnly &&
+    if (position != null && point && !preview && !diagram && !htmlBlock && !state.readOnly &&
       (selection.empty || position < selection.from || position > selection.to)) {
       select({ anchor: offset(position), head: offset(position) }, false)
     }

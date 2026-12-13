@@ -264,7 +264,7 @@ fn validate(package: &Package) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn plugin_list(
+pub async fn plugin_list(
     store: State<'_, Store>,
     plugins: State<'_, Plugins>,
 ) -> Result<Vec<PluginView>, String> {

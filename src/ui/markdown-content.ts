@@ -8,8 +8,8 @@ export async function renderMarkdownContent(markdown: string, streaming = false)
   const template = document.createElement('template')
   try {
     template.innerHTML = streaming
-      ? await renderMarkdownWith(markdown, { highlightCode: false })
-      : await renderMarkdown(markdown)
+      ? await renderMarkdownWith(markdown, { highlightCode: false, allowHtml: false })
+      : await renderMarkdown(markdown, { allowHtml: false })
   } catch {
     return document.createTextNode(markdown)
   }

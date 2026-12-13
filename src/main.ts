@@ -3,7 +3,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { dirname, join, resolve as resolvePath } from '@tauri-apps/api/path'
 import type { DocumentPosition, Editor, EditorMode, ExportFormat, ImageMode, MarketPlugin, OutlineEntry, PluginCatalog, PluginInfo, ShellAction, ShellState, Theme, TitlebarMaterial, TitlebarView, WorkspaceEntry } from './contracts'
-import { createEditor, renderMarkdown } from './editor'
+import { createEditor, renderMarkdown, warmRenderer } from './editor'
 import { mountShell } from './ui'
 import { copyTextToClipboard } from './ui/helpers'
 import { detectMac } from './ui/shortcuts'
@@ -59,6 +59,8 @@ let saving: Promise<boolean> | null = null
 let switching = false
 let opening = false
 let drainingWindowRequest: Promise<void> | undefined
+let pendingWindowRequest = false
+type WindowOpenRequest = { path: string; line?: number; file?: FileSnapshot }
 let importingThemes = false
 let themeSelection = 0
 let loaded = false
@@ -412,7 +414,7 @@ async function openRecent(path: string) {
   }
 }
 
-async function loadPath(path: string, line: number | undefined, replace = false) {
+async function loadPath(path: string, line: number | undefined, replace = false, preloaded?: FileSnapshot | null) {
   if (opening) return false
   opening = true
   try {
@@ -425,7 +427,7 @@ async function loadPath(path: string, line: number | undefined, replace = false)
       return true
     }
     if (saving) await saving.catch(() => false)
-    const value = await native.read(path)
+    const value = preloaded ?? await native.read(path)
     if (!replace) {
       const existing = [...inactiveTabs.entries()].find(([, tab]) => tab.path === value.path)
       if (existing) await activateTab(existing[0])
@@ -444,19 +446,36 @@ async function loadPath(path: string, line: number | undefined, replace = false)
     await checkpoint()
     settings.recent = await native.recent(value.path) ?? settings.recent
     return true
-  } finally { opening = false }
+  } finally {
+    opening = false
+    if (pendingWindowRequest && loaded && !drainingWindowRequest) {
+      void loadWindowRequest()?.catch(error => update(reason(error)))
+    }
+  }
 }
 
 function loadWindowRequest() {
-  if (!loaded || opening) return
+  if (!loaded || (opening && !drainingWindowRequest)) {
+    pendingWindowRequest = true
+    return
+  }
   if (!drainingWindowRequest) {
     drainingWindowRequest = (async () => {
-      const request = await invoke<{ path: string; line?: number } | null>('document_window_request')
-      if (request) {
-        try { await loadPath(request.path, request.line) }
+      // 持续消费排队到达的外部打开事件，避免处理期间新来的请求被迫等到 1.65s 定时轮询。
+      for (;;) {
+        pendingWindowRequest = false
+        const request = await invoke<WindowOpenRequest | null>('document_window_request')
+        if (!request) {
+          if (pendingWindowRequest) continue
+          break
+        }
+        try { await loadPath(request.path, request.line, false, request.file) }
         finally { await syncWindow() }
       }
-    })().finally(() => { drainingWindowRequest = undefined })
+    })().finally(() => {
+      drainingWindowRequest = undefined
+      if (pendingWindowRequest && !opening) void loadWindowRequest()?.catch(error => update(reason(error)))
+    })
   }
   return drainingWindowRequest
 }
@@ -1727,15 +1746,17 @@ async function monitor() {
   }
 }
 
-async function restoreDesktop(recovery: Recovery | null) {
+async function restoreDesktop(recovery: Recovery | null, keepActive = false) {
   const draftEntries = recovery ? [recovery, ...(recovery.others ?? [])] : []
   const session = settings.restoreSession && getCurrentWebviewWindow().label === 'main' ? settings.desktopSession : null
+  if (!recovery && !session) return
+  const directTab = keepActive ? activeTab : undefined
   restoringSession = true
   let missing = 0
   try {
     if (session?.workspace) await setWorkspace(session.workspace).catch(() => { missing++ })
     for (const entry of session?.tabs ?? []) {
-      if (draftEntries.some(draft => draft.path === entry.path)) continue
+      if (entry.path === state.path || draftEntries.some(draft => draft.path === entry.path)) continue
       try {
         if (!await openPath(entry.path)) continue
         state.mode = entry.mode
@@ -1743,7 +1764,9 @@ async function restoreDesktop(recovery: Recovery | null) {
         editor.restorePosition(entry.position)
       } catch { missing++ }
     }
-    if (session?.active) {
+    if (directTab !== undefined) {
+      if (activeTab !== directTab && inactiveTabs.has(directTab)) await activateTab(directTab)
+    } else if (session?.active) {
       const id = [...inactiveTabs].find(([, tab]) => tab.path === session.active)?.[0]
       if (id !== undefined) await activateTab(id)
     }
@@ -1772,10 +1795,18 @@ async function restoreDesktop(recovery: Recovery | null) {
   if (missing) update(`有 ${missing} 个文件或文件夹无法恢复，请重新打开`)
 }
 
-async function startup() {
+async function startup(openListenerReady: Promise<unknown>) {
   try {
-    const [preferences, imported, recovery] = await Promise.all([
-      native.preferences(), invoke<Theme[]>('theme_list'), native.recover(),
+    // 预热净化器并与首屏必需的偏好、恢复草稿、预读文件请求并行，避免直接打开文件被无关模块串行阻塞。
+    warmRenderer()
+    const themesPromise = invoke<Theme[]>('theme_list').catch(error => {
+      update(reason(error))
+      return [] as Theme[]
+    })
+    const [preferences, recovery, initialRequest] = await Promise.all([
+      native.preferences(),
+      native.recover(),
+      invoke<WindowOpenRequest | null>('document_window_request'),
     ])
     settings = { ...defaults, ...preferences }
     shell.setSidebarWidths({ left: settings.leftSidebarWidth, right: settings.rightSidebarWidth })
@@ -1785,26 +1816,53 @@ async function startup() {
     writing.setPrompts(settings.aiPrompts)
     writing.setSkills(settings.aiSkills)
     writing.setAgentApprovalMode(settings.aiAgentApprovalMode)
-    themes = [...builtinThemes, ...imported]
     state.workspaceFilter = { hidden: settings.hidden, all: settings.allFiles, glob: settings.fileGlob }
+    const needsImportedTheme = settings.theme !== 'default' && !builtinThemes.some(theme => theme.id === settings.theme)
+    if (needsImportedTheme) {
+      themes = [...builtinThemes, ...(await themesPromise)]
+    } else {
+      themes = [...builtinThemes]
+      void themesPromise.then(imported => {
+        if (!imported.length) return
+        themes = [...builtinThemes, ...imported]
+        syncThemeMenu()
+      })
+    }
     if (settings.zoom !== 1) {
-      await getCurrentWebview().setZoom(settings.zoom)
+      void getCurrentWebview().setZoom(settings.zoom).catch(() => {})
       if (macTitlebar) document.documentElement.style.setProperty('--yy-titlebar-zoom', String(settings.zoom))
     }
     syncThemeMenu()
-    void refreshTyporaThemes().catch(() => {})
     protocol.configure(settings.mcp)
-    const startupTasks = [writing.load(), invoke<PluginInfo[]>('plugin_list').then(setPlugins)]
-    if (macTitlebar) startupTasks.push(applyTitlebar(settings.titlebarMaterial === 'frosted' ? 'frosted' : 'liquid'))
-    update()
     applyTypingPreferences()
     update()
-    const result = await Promise.allSettled(startupTasks)
-    const rejected = result.find(item => item.status === 'rejected')
-    if (rejected) update(reason(rejected.reason))
-    await restoreDesktop(recovery)
+
+    // AI 会话、插件清单、Typora 主题扫描与标题栏材质在后台异步完成，不阻挡目标文件首屏展示。
+    void refreshTyporaThemes().catch(() => {})
+    void writing.load().catch(error => update(reason(error)))
+    void invoke<PluginInfo[]>('plugin_list').then(setPlugins).catch(error => update(reason(error)))
+    if (macTitlebar) {
+      void applyTitlebar(settings.titlebarMaterial === 'frosted' ? 'frosted' : 'liquid')
+        .catch(error => update(reason(error)))
+    }
+
+    const hasSession = Boolean(settings.restoreSession && getCurrentWebviewWindow().label === 'main' && settings.desktopSession)
+    let openedDirect = false
+    if (initialRequest) {
+      // 尚未恢复旧会话前禁止覆写 desktopSession，避免先打开直达文件把原会话标签清掉。
+      if (hasSession) restoringSession = true
+      try {
+        openedDirect = await loadPath(initialRequest.path, initialRequest.line, false, initialRequest.file)
+      } finally {
+        restoringSession = false
+        await syncWindow()
+      }
+    }
+    if (recovery || hasSession) await restoreDesktop(recovery, openedDirect)
+    await openListenerReady
     loaded = true
-    await monitor()
+    // 监听生效后再拉取一次，接住初始查询之后、监听挂载之前到达的 Finder 打开事件。
+    await loadWindowRequest()
     if (getCurrentWebviewWindow().label === 'main') void showAutomaticUpdate(findAppUpdate, updatePreferences)
   } catch (error) {
     loaded = true
@@ -1862,8 +1920,9 @@ async function startup() {
 }
 
 if (__INKLETTER_QA__) void import('./qa').then(({ prepareRecovery }) => prepareRecovery())
-void getCurrentWebviewWindow().listen('inkletter:document-open', () => {
-  void loadWindowRequest()?.catch(error => update(reason(error)))
+const openListenerReady = getCurrentWebviewWindow().listen('inkletter:document-open', () => {
+  pendingWindowRequest = true
+  if (loaded) void loadWindowRequest()?.catch(error => update(reason(error)))
 }).catch(() => {})
 if (macTitlebar) {
   void getCurrentWebviewWindow().listen<string>('inkletter:menu-action', ({ payload }) => {
@@ -1874,4 +1933,4 @@ if (macTitlebar) {
     }
   }).catch(error => update(reason(error)))
 }
-void startup()
+void startup(openListenerReady)

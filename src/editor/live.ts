@@ -21,17 +21,145 @@ const blocks: Record<string, string> = {
   Blockquote: 'quote', Table: 'table', FencedCode: 'fence', CodeBlock: 'fence',
 }
 const previewLimits: Record<string, number> = {
-  Table: tablePreviewLimit, FencedCode: 32_000, CodeBlock: 32_000, Blockquote: 32_000, HorizontalRule: 8192,
+  Table: tablePreviewLimit, HTMLBlock: tablePreviewLimit, FencedCode: 32_000, CodeBlock: 32_000, Blockquote: 32_000, HorizontalRule: 8192,
 }
-type PreviewKind = 'inline' | 'block' | 'metadata' | 'image' | 'link' | 'link-action' | 'diagram'
+type PreviewKind = 'inline' | 'inline-html' | 'block' | 'html' | 'metadata' | 'image' | 'link' | 'link-action' | 'diagram'
 type MarkdownTree = ReturnType<typeof syntaxTree>
 type MarkdownNode = MarkdownTree['topNode']
 const mediaNodes = new Set(['Image', 'Link', 'Autolink'])
 const diagramLanguages = new Set(['mermaid', 'flowchart', 'sequence'])
 const diagramRenders = new WeakMap<HTMLElement, object>()
 // 行内 $ 公式内侧不能紧邻空白，与 markdown-it-texmath 一致，避免误识别货币。
-const inlinePreviewPattern = /(?:\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$|<u>.*?<\/u>|\\\(.+?\\\))/gi
+const inlinePreviewPattern = /(?:\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$|\\\(.+?\\\))/gi
 const formulaDelimiter = /^\s*\$\$\s*$/
+const voidHtmlTags = new Set(['br', 'hr', 'img', 'wbr', 'col', 'input'])
+const autoCloseSiblings = new Set(['p', 'li', 'td', 'th', 'tr', 'dt', 'dd'])
+const renderableInlineHtmlTags = new Set([
+  'a', 'abbr', 'b', 'bdi', 'bdo', 'br', 'cite', 'code', 'data', 'del', 'dfn', 'em', 'i', 'img', 'ins',
+  'kbd', 'mark', 'picture', 'q', 'rb', 'rp', 'rt', 'rtc', 'ruby', 's', 'samp', 'small', 'span', 'strong',
+  'sub', 'sup', 'time', 'u', 'var', 'wbr',
+])
+const renderableBlockHtmlTags = new Set([
+  ...renderableInlineHtmlTags,
+  'address', 'article', 'aside', 'blockquote', 'caption', 'center', 'col', 'colgroup', 'dd', 'details',
+  'div', 'dl', 'dt', 'figcaption', 'figure', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header',
+  'hgroup', 'hr', 'li', 'main', 'math', 'menu', 'nav', 'ol', 'p', 'pre', 'section', 'summary', 'svg',
+  'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'ul',
+])
+// 属性分支按首字符互斥，避免畸形未闭合标签触发回溯。
+const htmlTagPattern = /<!--[\s\S]*?-->|<(\/?)([a-z][a-z0-9-]*)(?:(?=\s|>|\/)(?:"[^"]*"|'[^']*'|[^"'<>])*)?>/gi
+const singleHtmlTagPattern = /^<(\/?)([a-z][a-z0-9-]*)(?:(?=\s|>|\/)(?:"[^"]*"|'[^']*'|[^"'<>])*)?>$/i
+
+function scanHtmlBlock(source: string, stack: string[]) {
+  let hasRenderable = false
+  let unmatchedClosing = false
+  for (const match of source.matchAll(htmlTagPattern)) {
+    const name = match[2]
+    if (!name) continue
+    const tag = name.toLowerCase()
+    const closing = Boolean(match[1])
+    const selfClosing = match[0].endsWith('/>')
+    if (renderableBlockHtmlTags.has(tag)) hasRenderable = true
+    if (closing) {
+      const index = stack.lastIndexOf(tag)
+      if (index >= 0) stack.length = index
+      else unmatchedClosing = true
+    } else if (!selfClosing && !voidHtmlTags.has(tag)) {
+      if (autoCloseSiblings.has(tag) && stack[stack.length - 1] === tag) stack.pop()
+      stack.push(tag)
+    }
+  }
+  return { hasRenderable, unmatchedClosing }
+}
+
+function resolveHtmlBlockRange(node: MarkdownNode, doc: EditorState['doc'], limit: number) {
+  const first = doc.lineAt(node.from)
+  const last = doc.lineAt(node.to)
+  const stack: string[] = []
+  const state = scanHtmlBlock(doc.sliceString(first.from, last.to), stack)
+  if (!state.unmatchedClosing && stack.length === 0) {
+    return state.hasRenderable ? { first, last } : null
+  }
+  if (node.parent?.name !== 'Document') return null
+  // 跨空行包裹 Markdown 的容器（如 <div align="center"> 或 <details>）按兄弟块合并成完整区间。
+  if (!state.unmatchedClosing && stack.length > 0) {
+    let hasRenderable = state.hasRenderable
+    let sibling = node.nextSibling
+    while (sibling) {
+      const end = doc.lineAt(sibling.to)
+      if (end.to - first.from > limit) return null
+      if (sibling.name === 'HTMLBlock') {
+        const next = scanHtmlBlock(doc.sliceString(doc.lineAt(sibling.from).from, end.to), stack)
+        hasRenderable ||= next.hasRenderable
+        if (next.unmatchedClosing) return null
+        if (stack.length === 0) return hasRenderable ? { first, last: end } : null
+      }
+      sibling = sibling.nextSibling
+    }
+    return null
+  }
+  // 视窗起点落到容器闭合标签时，向前找回配对起始块，避免滚动期间容器被拆散。
+  if (state.unmatchedClosing && stack.length === 0) {
+    let sibling = node.prevSibling
+    while (sibling) {
+      const openFirst = doc.lineAt(sibling.from)
+      if (last.to - openFirst.from > limit) return null
+      if (sibling.name === 'HTMLBlock') {
+        const forward: string[] = []
+        const opening = scanHtmlBlock(doc.sliceString(openFirst.from, doc.lineAt(sibling.to).to), forward)
+        if (!opening.unmatchedClosing && forward.length > 0) {
+          let hasRenderable = opening.hasRenderable
+          let cursor = sibling.nextSibling
+          while (cursor) {
+            const end = doc.lineAt(cursor.to)
+            if (cursor.name === 'HTMLBlock') {
+              const next = scanHtmlBlock(doc.sliceString(doc.lineAt(cursor.from).from, end.to), forward)
+              hasRenderable ||= next.hasRenderable
+              if (next.unmatchedClosing) break
+              if (forward.length === 0) {
+                return cursor.from === node.from && cursor.to === node.to && hasRenderable ? { first: openFirst, last } : null
+              }
+            }
+            if (cursor.from >= node.from) break
+            cursor = cursor.nextSibling
+          }
+        }
+      }
+      sibling = sibling.prevSibling
+    }
+  }
+  return null
+}
+
+function matchInlineHtml(node: MarkdownNode, doc: EditorState['doc']) {
+  if (node.to - node.from > 16_384) return null
+  const raw = doc.sliceString(node.from, node.to)
+  const parsed = singleHtmlTagPattern.exec(raw)
+  if (!parsed || parsed[1]) return null
+  const tag = parsed[2].toLowerCase()
+  if (!renderableInlineHtmlTags.has(tag)) return null
+  if (raw.endsWith('/>') || voidHtmlTags.has(tag)) {
+    return { from: node.from, to: node.to, openLength: node.to - node.from }
+  }
+  let depth = 1
+  let sibling = node.nextSibling
+  while (sibling && sibling.to - node.from <= 32_000) {
+    if (sibling.name === 'HTMLTag' && sibling.to - sibling.from <= 16_384) {
+      const text = doc.sliceString(sibling.from, sibling.to)
+      const next = singleHtmlTagPattern.exec(text)
+      if (next && next[2].toLowerCase() === tag) {
+        if (next[1]) {
+          depth--
+          if (depth === 0) return { from: node.from, to: sibling.to, openLength: node.to - node.from }
+        } else if (!text.endsWith('/>') && !voidHtmlTags.has(tag)) {
+          depth++
+        }
+      }
+    }
+    sibling = sibling.nextSibling
+  }
+  return null
+}
 
 function fenceLanguage(node: MarkdownNode, doc: EditorState['doc']) {
   const info = node.getChild('CodeInfo')
@@ -64,7 +192,7 @@ class Preview extends LiveBlock {
   }
 
   private get media() { return this.kind === 'image' || this.kind === 'link' || this.kind === 'link-action' }
-  private get inline() { return this.media || this.kind === 'inline' }
+  private get inline() { return this.media || this.kind === 'inline' || this.kind === 'inline-html' }
 
   toDOM(view: EditorView) {
     const inline = this.inline
@@ -72,12 +200,15 @@ class Preview extends LiveBlock {
     element.className = inline ? 'live-inline-preview' : 'live-block-preview'
     if (this.kind === 'metadata') element.classList.add('live-metadata-preview')
     if (this.kind === 'diagram') element.classList.add('live-diagram-preview')
+    if (this.kind === 'html') element.classList.add('live-html-block-preview')
+    if (this.kind === 'inline-html') element.classList.add('live-html-preview')
     if (this.media) {
       element.classList.add('live-media-preview', `live-${this.kind}-preview`)
     }
     if (this.replacesMedia) element.classList.add('live-media-replacement')
     element.contentEditable = 'false'
     if (!inline) this.reserveHeight(element)
+    if (this.kind === 'html') element.addEventListener('toggle', () => this.measureHeight(view, element), true)
     const offset = this.editOffset
     if (offset !== undefined) {
       if (!inline) {
@@ -90,9 +221,12 @@ class Preview extends LiveBlock {
       }
       const edit = (event: MouseEvent | KeyboardEvent) => {
         if (view.state.readOnly) return
-        const link = (event.target as HTMLElement)?.closest?.('a[href]')
+        const target = event.target as HTMLElement | null
+        const link = target?.closest?.('a[href]')
         // 普通点击进入源码。组合键点击和键盘激活链接沿用打开目标的行为。
         if (link && (!inline || event.metaKey || event.ctrlKey || event.detail === 0)) return
+        // 块级 <details> 的摘要点击保留原生折叠展开，点击正文或按回车再进入源码。
+        if (!inline && event.type === 'click' && target?.closest?.('summary')) return
         event.preventDefault()
         event.stopPropagation()
         const anchor = view.posAtDOM(element) + offset
@@ -136,38 +270,57 @@ class Preview extends LiveBlock {
         }
         return
       }
-      // 渲染器在段落后输出换行。行内预览去掉外侧空白，避免在相邻标点前多出空格。
-      element.innerHTML = this.inline ? html.trim() : html
+      if (this.kind === 'inline-html') {
+        // 拆掉 markdown-it 自动包裹的单层段落，避免主题的块级 p 规则破坏行内基线与 <br> 换行。
+        const template = element.ownerDocument.createElement('template')
+        template.innerHTML = html.trim()
+        const only = template.content.childNodes.length === 1 ? template.content.firstElementChild : null
+        if (only?.tagName === 'P' && !/^<p(?:[\s>/]|$)/i.test(this.source.trimStart())) {
+          element.replaceChildren(...only.childNodes)
+        } else {
+          element.replaceChildren(template.content)
+        }
+      } else {
+        // 渲染器在段落后输出换行。行内预览去掉外侧空白，避免在相邻标点前多出空格。
+        element.innerHTML = this.inline ? html.trim() : html
+      }
       if (this.kind === 'diagram' && this.editOffset !== undefined && !element.querySelector('.markdown-diagram > svg')) {
         element.textContent = '图表无法渲染，请检查代码。'
       }
+      const syncMeasure = () => {
+        if (this.inline) view.requestMeasure()
+        else this.measureHeight(view, element)
+      }
+      for (const link of element.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+        const href = link.getAttribute('href')!
+        if (href) link.dataset.markdownUrl = href
+        else link.removeAttribute('href')
+      }
+      for (const image of element.querySelectorAll<HTMLImageElement>('img')) {
+        const unavailable = () => {
+          const note = element.ownerDocument.createElement('span')
+          note.className = 'live-media-unavailable'
+          note.textContent = '图片无法预览'
+          image.replaceWith(note)
+          syncMeasure()
+        }
+        const src = image.getAttribute('src')
+        if (!src) unavailable()
+        else {
+          image.addEventListener('error', unavailable, { once: true })
+          image.addEventListener('load', syncMeasure, { once: true })
+        }
+      }
       if (this.media) {
-        for (const link of element.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-          const href = link.getAttribute('href')!
-          if (href) link.dataset.markdownUrl = href
-          else link.removeAttribute('href')
-        }
-        for (const image of element.querySelectorAll<HTMLImageElement>('img')) {
-          const unavailable = () => {
-            const note = element.ownerDocument.createElement('span')
-            note.className = 'live-media-unavailable'
-            note.textContent = '图片无法预览'
-            image.replaceWith(note)
-            view.requestMeasure()
-          }
-          const src = image.getAttribute('src')
-          if (!src) unavailable()
-          else {
-            image.addEventListener('error', unavailable, { once: true })
-            image.addEventListener('load', () => view.requestMeasure(), { once: true })
-          }
-        }
         // 空标题或解析失败时保留可见的编辑入口。
         if (this.replacesMedia && !element.textContent?.trim() && !element.querySelector('img')) element.textContent = this.source
         if (!this.replacesMedia && !element.querySelector('a[href], img, .live-media-unavailable')) element.replaceChildren()
+      } else if ((this.kind === 'html' || this.kind === 'inline-html') && !element.textContent?.trim() &&
+        !element.querySelector('img, hr, table, svg, math, input, br, .live-media-unavailable')) {
+        // 净化后没有可见内容时回退为原文，避免区块塌缩成不可点击的空白。
+        element.textContent = this.source
       }
-      if (this.inline) view.requestMeasure()
-      else this.measureHeight(view, element)
+      syncMeasure()
     }).catch(() => {
       if (!active()) return
       if (this.kind === 'link-action') return
@@ -377,9 +530,11 @@ function visibleBlocks(view: EditorView, options: EditorOptions, cellInline: Ext
     const editOffset = state.readOnly ? undefined : Math.min(doc.line(1).to + 1, to)
     insert(0, to, new Preview(doc.sliceString(0, to), options, 'metadata', editOffset), editOffset !== undefined)
   }
+  let skipUntil = -1
   tree.iterate({
     from: start.from, to: end.to,
     enter(node) {
+      if (node.from < skipUntil) return false
       const limit = previewLimits[node.name]
       if (!limit || node.from < yamlEnd) return
       if (isDiagramFence(node.node, doc)) {
@@ -391,6 +546,20 @@ function visibleBlocks(view: EditorView, options: EditorOptions, cellInline: Ext
       const last = doc.lineAt(node.to)
       const complete = node.from === first.from || node.node.parent?.name === 'Document'
       if (!complete || node.to !== last.to || (pinned && first.from < pinned.to && last.to > pinned.from)) return false
+      if (node.name === 'HTMLBlock') {
+        const resolved = resolveHtmlBlockRange(node.node, doc, limit)
+        if (!resolved || (pinned && resolved.first.from < pinned.to && resolved.last.to > pinned.from)) return false
+        skipUntil = resolved.last.to
+        if (resolved.last.to - resolved.first.from > limit) {
+          insert(resolved.first.from, resolved.last.to, new LargePreview())
+          return false
+        }
+        const source = doc.sliceString(resolved.first.from, resolved.last.to)
+        const body = resolved.first.number < resolved.last.number ? doc.line(resolved.first.number + 1).from : resolved.first.from + 1
+        const editOffset = state.readOnly ? undefined : Math.min(body - resolved.first.from, resolved.last.to - resolved.first.from)
+        insert(resolved.first.from, resolved.last.to, new Preview(source, options, 'html', editOffset), editOffset !== undefined)
+        return false
+      }
       if (last.to - first.from > limit) {
         insert(first.from, last.to, new LargePreview())
         return false
@@ -548,17 +717,62 @@ function inlineDecoration(options: EditorOptions, outline?: () => OutlineEntry[]
       const yamlEnd = outline ? frontMatterEnd(doc, view.viewport.from) : 0
       const tree = syntaxTree(view.state)
       const seen = new Set<string>()
+      const htmlRanges: [number, number][] = []
       for (const visible of view.visibleRanges) {
+        let htmlSkipUntil = -1
         tree.iterate({
           from: visible.from, to: visible.to,
           enter: node => {
             const { from, to, name } = node
             if (name !== "Document" && to <= yamlEnd) return false
+            if (from < htmlSkipUntil) return false
             const key = name + ':' + from + ':' + to
             if (seen.has(key)) return
             seen.add(key)
             const first = doc.lineAt(from)
             const parent = node.node.parent?.name
+            if (name === 'HTMLBlock') {
+              // 编辑中的 HTML 块保留源码，避免里面的货币符号被误识为行内公式。
+              for (let n = Math.max(first.number, doc.lineAt(visible.from).number); n <= doc.lineAt(Math.min(visible.to, to)).number; n++) {
+                opaqueLines.add(n)
+              }
+              return false
+            }
+            if (name === 'HTMLTag') {
+              const matched = matchInlineHtml(node.node, doc)
+              if (matched) {
+                htmlSkipUntil = matched.to
+                htmlRanges.push([matched.from, matched.to])
+                const source = doc.sliceString(matched.from, matched.to)
+                let definitions = ''
+                if (source.includes('[')) {
+                  const used = new Set<string>()
+                  for (let cur = node.node.nextSibling; cur && cur.to <= matched.to; cur = cur.nextSibling) {
+                    const extra = this.mediaDefinitions(cur, doc, tree)
+                    if (extra) for (const line of extra.trim().split('\n')) used.add(line)
+                  }
+                  if (used.size) definitions = '\n\n' + [...used].join('\n')
+                }
+                if (editingInline(matched.from, matched.to)) {
+                  mark(matched.from, matched.to, 'media-source')
+                  if (/<a\b/i.test(source)) {
+                    ranges.push(Decoration.widget({ widget: new Preview(source, options, 'link-action', undefined, definitions), side: 1 }).range(matched.to))
+                  }
+                } else {
+                  const offset = readOnly ? undefined : Math.min(matched.openLength, Math.max(1, matched.to - matched.from - 1))
+                  const widget = new Preview(source, options, 'inline-html', offset, definitions)
+                  const lastLine = doc.lineAt(matched.to).number
+                  for (let n = first.number; n <= lastLine; n++) {
+                    const line = doc.line(n)
+                    const start = Math.max(matched.from, line.from)
+                    const end = Math.min(matched.to, line.to)
+                    if (start < end) ranges.push(Decoration.replace({ widget: n === first.number ? widget : undefined }).range(start, end))
+                    if (n !== first.number && !doc.sliceString(end, line.to).trim()) addLine(line.from, 'markup-only')
+                  }
+                }
+                return false
+              }
+            }
             const heading = /^(?:ATX|Setext)Heading([1-6])$/.exec(name)
             if (outline && heading && first.from >= visible.from) {
               addLine(first.from, 'h' + heading[1])
@@ -723,12 +937,13 @@ function inlineDecoration(options: EditorOptions, outline?: () => OutlineEntry[]
             if (escapes % 2) continue
             const from = line.from + match.index
             const to = from + match[0].length
+            if (htmlRanges.some(([start, end]) => from < end && to > start)) continue
             let node = tree.resolveInner(from, 1)
             while (node.parent && !/^(?:InlineCode|Image|Link|Autolink|URL)$/.test(node.name)) node = node.parent
             if (node.parent) continue
             if (editingInline(from, to)) revealFormula(from, to)
             else {
-              const offset = match[0].startsWith('$') ? 1 : match[0].startsWith('<') ? 3 : 2
+              const offset = match[0].startsWith('$') ? 1 : 2
               const widget = new Preview(match[0], options, 'inline', readOnly ? undefined : offset)
               ranges.push(Decoration.replace({ widget }).range(from, to))
             }

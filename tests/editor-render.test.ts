@@ -85,4 +85,44 @@ describe('Markdown HTML 导出', () => {
     expect(scoped).toContain('&:hover')
     expect(scoped).not.toContain('.document-theme &:hover')
   })
+
+  it('渲染文档中的安全 HTML 块与行内标签，解析 HTML 图片并继续拦截危险内容', async () => {
+    const resolvedCalls: string[] = []
+    const source = [
+      '<p align="left">\n  <b>简体中文</b> · <a href="README.en.md">English</a>\n</p>',
+      '<table>\n  <tr>\n    <td align="center" width="46%" rowspan="2">\n      <img src="docs/images/device.png" alt="设备" width="100%" />\n      <br />\n      <sub><b>参数</b><br /><code>6.18.32</code></sub>\n    </td>\n    <td align="center" width="54%">右侧</td>\n  </tr>\n  <tr>\n    <td align="center" colspan="2"><img src="docs/images/splash.png" width="68%" /></td>\n  </tr>\n</table>',
+      '![重复复用](docs/images/device.png)',
+      '<details open>\n<summary>展开</summary>\n\n**加粗**内容\n\n</details>',
+      '<P ALIGN="center"><B>大写标签</B></P>',
+      '<SCRIPT>alert(1)</SCRIPT><STYLE>body{display:none}</STYLE>',
+      '<img src="docs/images/device.png" ONERROR="alert(1)" />',
+      '<input type="text" value="blocked" />',
+      '<a href="javascript:alert(1)">脚本链接</a> <a href="//evil.example/x">协议相对</a>',
+    ].join('\n\n')
+    const html = await renderMarkdown(source, {
+      resolveImage: url => {
+        resolvedCalls.push(url)
+        return `data:image/png;base64,${Buffer.from(url).toString('base64')}`
+      },
+    })
+    expect(html).toContain('<p align="left">')
+    expect(html).toContain('<b>简体中文</b>')
+    expect(html).toContain('<a href="README.en.md">English</a>')
+    expect(html).toContain('<td align="center" width="46%" rowspan="2">')
+    expect(html).toContain('<td align="center" colspan="2">')
+    expect(html).toContain('width="100%"')
+    expect(html).toContain('width="68%"')
+    expect(html).toContain('<sub><b>参数</b><br /><code>6.18.32</code></sub>')
+    expect(html).toContain('<details open>\n<summary>展开</summary>')
+    expect(html).toContain('<strong>加粗</strong>')
+    expect(html).toContain('<p align="center"><b>大写标签</b></p>')
+    // Markdown 图片与多处 HTML <img> 共用同一解析缓存。
+    expect(resolvedCalls).toEqual(['docs/images/device.png', 'docs/images/splash.png'])
+    expect(html).not.toMatch(/<script|<style|alert\(1\)|display:none|onerror|<input|javascript:|\/\/evil\.example/i)
+
+    // 外部发布说明与 AI 回复可通过 allowHtml: false 维持原始 HTML 按文本显示。
+    const restricted = await renderMarkdown('<b>原始 HTML</b>\n\n<u>保留下划线</u>', { allowHtml: false })
+    expect(restricted).toContain('&lt;b&gt;原始 HTML&lt;/b&gt;')
+    expect(restricted).toContain('<u>保留下划线</u>')
+  })
 })

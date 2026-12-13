@@ -59,9 +59,10 @@
 :where(.document-theme #write) :where(h5, h6) { font-size: 1em; }
 :where(.document-theme #write) :where(h1, h2, h3):first-child { margin-top: 0; }
 
-:where(.document-theme #write) :where(p, ul, ol, blockquote, pre, table, figure, nav) {
+:where(.document-theme #write) :where(p, ul, ol, blockquote, pre, table, figure, nav, details) {
   margin-block: .65em;
 }
+:where(.document-theme #write) :where(summary) { cursor: pointer; }
 :where(.document-theme #write) :where(img, svg, video) { max-width: 100%; height: auto; }
 :where(.document-theme #write) :where(figure, blockquote) { margin-inline: 0; }
 :where(.document-theme #write) :where(a) { color: var(--link-color, var(--doc-accent)); text-underline-offset: .15em; }

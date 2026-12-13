@@ -20,13 +20,54 @@ const PANEL_CLOSED_EVENT: &str = "inkletter:panel-closed";
 pub struct OpenRequest {
     path: PathBuf,
     line: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<crate::files::FileSnapshot>,
+}
+
+struct PendingOpen {
+    path: PathBuf,
+    line: Option<usize>,
+    preload: Option<tauri::async_runtime::JoinHandle<Result<crate::files::FileSnapshot, String>>>,
+}
+
+impl PendingOpen {
+    fn new(path: PathBuf, line: Option<usize>, preload: bool) -> Self {
+        let task = preload.then(|| {
+            let source = path.clone();
+            // 在 WebView 初始化期间并行预读文档字节与校验和，减少冷启动二次 IPC 往返。
+            tauri::async_runtime::spawn_blocking(move || crate::files::read(&source))
+        });
+        Self {
+            path,
+            line,
+            preload: task,
+        }
+    }
+
+    fn abort(self) {
+        if let Some(handle) = self.preload {
+            handle.abort();
+        }
+    }
+
+    async fn finish(self) -> OpenRequest {
+        let file = match self.preload {
+            Some(handle) => handle.await.ok().and_then(Result::ok),
+            None => None,
+        };
+        OpenRequest {
+            path: self.path,
+            line: self.line,
+            file,
+        }
+    }
 }
 
 #[derive(Default)]
 struct Document {
     path: Option<PathBuf>,
     tabs: Vec<PathBuf>,
-    pending: Option<OpenRequest>,
+    pending: Option<PendingOpen>,
     dirty: bool,
     ready: bool,
 }
@@ -273,7 +314,29 @@ pub fn startup(app: &AppHandle, data: &Path, mut paths: Vec<PathBuf>) -> Result<
             ..Default::default()
         }
     };
-    create_editor(app, "main", recovering("main"))?;
+    {
+        let windows = app.state::<Windows>();
+        let mut registry = windows.0.lock().map_err(err)?;
+        paths.append(&mut registry.launch_paths);
+    }
+    let mut main_doc = recovering("main");
+    let mut remaining = paths.into_iter();
+    let mut deferred = Vec::new();
+    // 冷启动直开文件时在创建 WebView 前即启动后台预读并写入窗口标题，与 WebView 初始化并行。
+    if main_doc.path.is_none() && !main_doc.dirty {
+        for candidate in remaining.by_ref() {
+            if let Ok(path) = canonical(&candidate)
+                && path.is_file()
+            {
+                main_doc.path = Some(path.clone());
+                main_doc.pending = Some(PendingOpen::new(path, None, true));
+                break;
+            }
+            deferred.push(candidate);
+        }
+    }
+    deferred.extend(remaining);
+    create_editor(app, "main", main_doc)?;
     for label in recovery_labels(data) {
         create_editor(app, &label, recovering(&label))?;
     }
@@ -281,9 +344,9 @@ pub fn startup(app: &AppHandle, data: &Path, mut paths: Vec<PathBuf>) -> Result<
         let windows = app.state::<Windows>();
         let mut registry = windows.0.lock().map_err(err)?;
         registry.started = true;
-        paths.append(&mut registry.launch_paths);
+        deferred.append(&mut registry.launch_paths);
     }
-    open_paths(app, paths, None, Some("main"))
+    open_paths(app, deferred, None, Some("main"))
 }
 
 pub fn open_external_paths(app: &AppHandle, mut paths: Vec<PathBuf>) -> Result<(), String> {
@@ -337,11 +400,8 @@ fn open_path(
     if !path.is_file() {
         return Err("请选择一个文档文件".into());
     }
-    let request = OpenRequest {
-        path: path.clone(),
-        line,
-    };
-    let (label, create) = {
+    let title = file_name(&path);
+    let (label, create, update_title) = {
         let windows = app.state::<Windows>();
         let mut registry = windows.0.lock().map_err(err)?;
         if let Some((label, document)) = registry
@@ -350,9 +410,16 @@ fn open_path(
             .find(|(_, doc)| doc.path.as_ref() == Some(&path) || doc.tabs.contains(&path))
         {
             if line.is_some() || document.path.as_ref() != Some(&path) {
-                document.pending = Some(request.clone());
+                let preload =
+                    !document.tabs.contains(&path) && document.path.as_ref() != Some(&path);
+                if let Some(previous) = document
+                    .pending
+                    .replace(PendingOpen::new(path, line, preload))
+                {
+                    previous.abort();
+                }
             }
-            (label.clone(), false)
+            (label.clone(), false, false)
         } else {
             let available =
                 |doc: &Document| doc.path.is_none() && !doc.dirty && doc.pending.is_none();
@@ -369,20 +436,23 @@ fn open_path(
             let label = label.map(str::to_owned).unwrap_or_else(document_label);
             // 先登记路径再创建窗口，两个来源同时打开同一文件时共享这次创建。
             let slot = registry.documents.entry(label.clone()).or_default();
-            slot.path = Some(path);
-            slot.pending = Some(request);
-            (label, create)
+            slot.path = Some(path.clone());
+            if let Some(previous) = slot.pending.replace(PendingOpen::new(path, line, true)) {
+                previous.abort();
+            }
+            (label, create, !create)
         }
     };
     if create {
         create_editor(app, &label, Document::default())?;
-    } else {
-        if let Some(window) = app.get_webview_window(&label) {
-            let _ = window.unminimize();
-            window.show().map_err(err)?;
-            window.set_focus().map_err(err)?;
-            let _ = window.emit_to(&label, OPEN_EVENT, ());
+    } else if let Some(window) = app.get_webview_window(&label) {
+        if update_title {
+            let _ = window.set_title(&title);
         }
+        let _ = window.unminimize();
+        window.show().map_err(err)?;
+        window.set_focus().map_err(err)?;
+        let _ = window.emit_to(&label, OPEN_EVENT, ());
     }
     Ok(())
 }
@@ -572,13 +642,19 @@ pub async fn document_window_request(
     window: WebviewWindow,
     windows: tauri::State<'_, Windows>,
 ) -> Result<Option<OpenRequest>, String> {
-    let mut registry = windows.0.lock().map_err(err)?;
-    let document = registry
-        .documents
-        .get_mut(window.label())
-        .ok_or("缺少当前文档窗口")?;
-    document.ready = true;
-    Ok(document.pending.take())
+    let pending = {
+        let mut registry = windows.0.lock().map_err(err)?;
+        let document = registry
+            .documents
+            .get_mut(window.label())
+            .ok_or("缺少当前文档窗口")?;
+        document.ready = true;
+        document.pending.take()
+    };
+    let Some(pending) = pending else {
+        return Ok(None);
+    };
+    Ok(Some(pending.finish().await))
 }
 
 #[tauri::command]
@@ -589,21 +665,47 @@ pub async fn document_window_state(
     dirty: bool,
     tabs: Option<Vec<PathBuf>>,
 ) -> Result<(), String> {
-    {
+    let effective = {
         let mut registry = windows.0.lock().map_err(err)?;
         let document = registry
             .documents
             .get_mut(window.label())
             .ok_or("缺少当前文档窗口")?;
         if document.pending.is_none() {
-            document.path = path.clone();
+            document.path = path;
         }
         document.dirty = dirty;
         document.tabs = tabs.unwrap_or_default();
-    }
-    let title = path
+        document.path.clone()
+    };
+    let title = effective
         .as_deref()
         .map(file_name)
         .unwrap_or_else(|| "未命名.md".into());
     window.set_title(&title).map_err(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_open_preloads_existing_file_and_falls_back_on_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("README.md");
+        fs::write(&path, "\u{feff}# 预读标题\r\n").unwrap();
+
+        let loaded = tauri::async_runtime::block_on(PendingOpen::new(path.clone(), Some(2), true).finish());
+        assert_eq!(loaded.path, path);
+        assert_eq!(loaded.line, Some(2));
+        let file = loaded.file.expect("应成功预读文件内容");
+        assert_eq!(file.name, "README.md");
+        assert_eq!(file.text, "# 预读标题\r\n");
+        assert!(file.bom);
+
+        let missing = dir.path().join("missing.md");
+        let fallback = tauri::async_runtime::block_on(PendingOpen::new(missing.clone(), None, true).finish());
+        assert_eq!(fallback.path, missing);
+        assert!(fallback.file.is_none());
+    }
 }

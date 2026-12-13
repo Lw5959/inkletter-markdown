@@ -43,6 +43,17 @@ type RenderHooks = RenderOptions & {
   highlightCode?: boolean
 }
 
+let sanitizerPromise: Promise<typeof import('sanitize-html')> | undefined
+
+function loadSanitizer() {
+  return (sanitizerPromise ??= import('sanitize-html').then(module => module.default))
+}
+
+// 启动阶段可提前加载净化器，减少首次渲染 HTML/表格/链接时的冷启动等待。
+export function warmRenderer() {
+  void loadSanitizer().catch(() => { sanitizerPromise = undefined })
+}
+
 export function renderMarkdown(markdown: string, options: RenderOptions = {}): Promise<string> {
   return renderMarkdownWith(markdown, {
     ...options,
@@ -54,15 +65,18 @@ export function renderMarkdown(markdown: string, options: RenderOptions = {}): P
 }
 
 // Worker 与编辑器共用解析、高亮和净化。图表由有 DOM 的调用方绘制，再经过同一白名单。
-export async function renderMarkdownWith(markdown: string, { resolveImage, renderDiagram, highlightCode = true }: RenderHooks): Promise<string> {
-  const clean = (await import('sanitize-html')).default
+export async function renderMarkdownWith(markdown: string, { resolveImage, renderDiagram, highlightCode = true, allowHtml = true }: RenderHooks): Promise<string> {
+  const clean = await loadSanitizer()
   const md = parser()
   const escape = md.utils.escapeHtml
-  md.renderer.rules.html_block = (tokens, index) => '<pre>' + escape(tokens[index].content) + '</pre>'
-  md.renderer.rules.html_inline = (tokens, index) => {
-    const html = tokens[index].content
-    if (/^<input class="task-list-item-checkbox" (?:checked="" )?disabled="" type="checkbox">$/.test(html)) return html
-    return /^<\/?u>$/i.test(html) ? html.toLowerCase() : escape(html)
+  if (!allowHtml) {
+    // 外部发布说明与 AI 回复等不受信任文本保留原始 HTML 字面量，仅放行任务复选框与 <u>。
+    md.renderer.rules.html_block = (tokens, index) => '<pre>' + escape(tokens[index].content) + '</pre>'
+    md.renderer.rules.html_inline = (tokens, index) => {
+      const html = tokens[index].content
+      if (/^<input class="task-list-item-checkbox" (?:checked="" )?disabled="" type="checkbox">$/.test(html)) return html
+      return /^<\/?u>$/i.test(html) ? html.toLowerCase() : escape(html)
+    }
   }
   let source = markdown.replace(/\r\n?/g, '\n')
   const front = frontMatter(source)
@@ -83,6 +97,34 @@ export async function renderMarkdownWith(markdown: string, { resolveImage, rende
   const jobs: Promise<void>[] = []
   const replacements = new Map<Token, string>()
   const images = new Map<string, Promise<string | undefined>>()
+  const resolvedImages = new Map<string, string>()
+  const queueImage = (raw: string) => {
+    const src = raw.trim()
+    if (!resolveImage || !src || !safeUrl(src, true)) return
+    // 在本次渲染内复用 Markdown 图片与 HTML <img> 的读取和编码，解析失败时保留原地址。
+    let image = images.get(src)
+    if (!image) {
+      image = Promise.resolve().then(() => resolveImage(src))
+        .then(result => safeUrl(result, true) ? result : undefined).catch(() => undefined)
+      images.set(src, image)
+      jobs.push(image.then(result => {
+        if (result !== undefined) resolvedImages.set(src, result)
+      }))
+    }
+  }
+  const collectHtmlImages = (html: string) => {
+    if (!resolveImage || !/<img\b/i.test(html)) return
+    clean(html, {
+      allowedTags: ['img'],
+      allowedAttributes: { img: ['src'] },
+      transformTags: {
+        img: (tagName, attrs) => {
+          if (attrs.src) queueImage(attrs.src)
+          return { tagName, attribs: {} }
+        },
+      },
+    })
+  }
   for (const [index, token] of tokens.entries()) {
     if (token.type === 'list_item_open') {
       const className = token.attrGet('class')
@@ -98,19 +140,13 @@ export async function renderMarkdownWith(markdown: string, { resolveImage, rende
       headings.push({ id, title, tag: token.tag })
     }
     if (resolveImage) {
+      if (allowHtml && token.type === 'html_block') collectHtmlImages(token.content)
       for (const child of token.children ?? []) {
-        const src = child.type === 'image' ? child.attrGet('src') : null
-        if (typeof src === 'string' && src && safeUrl(src, true)) {
-          // 在本次渲染内复用图片读取和编码，解析失败时保留原地址。
-          let image = images.get(src)
-          if (!image) {
-            image = Promise.resolve().then(() => resolveImage(src))
-              .then(result => safeUrl(result, true) ? result : undefined).catch(() => undefined)
-            images.set(src, image)
-          }
-          jobs.push(image.then(result => {
-            if (result !== undefined) child.attrSet('src', result)
-          }))
+        if (child.type === 'image') {
+          const src = child.attrGet('src')
+          if (typeof src === 'string') queueImage(src)
+        } else if (allowHtml && child.type === 'html_inline') {
+          collectHtmlImages(child.content)
         }
       }
     }
@@ -148,15 +184,32 @@ export async function renderMarkdownWith(markdown: string, { resolveImage, rende
     return paragraph ? paragraph(items, index, opts, env, self) : self.renderToken(items, index, opts)
   }
   await Promise.all(jobs)
-  // SVG 白名单排除链接、外部资源和脚本。MathML 独立保留 KaTeX 的语义结构。
+  const textAlign = { 'text-align': [/^(left|center|right|justify)$/i] }
+  // HTML、MathML 与图表 SVG 经同一白名单净化；标签与属性按小写解析，SVG 驼峰属性单独还原。
   return clean(metadata + md.renderer.render(tokens, md.options, env), {
-    allowedTags: [...clean.defaults.allowedTags, 'img', 'input', 'mark', 'sup', 'sub', 'eq', 'eqn', 'math', 'semantics', 'annotation', 'mrow', 'mi', 'mn', 'mo', 'mtext', 'ms', 'mspace',
+    allowedTags: [...clean.defaults.allowedTags, 'del', 'ins', 'details', 'summary', 'center', 'img', 'input', 'mark', 'sup', 'sub', 'eq', 'eqn',
+      'math', 'semantics', 'annotation', 'mrow', 'mi', 'mn', 'mo', 'mtext', 'ms', 'mspace',
       'msup', 'msub', 'msubsup', 'mfrac', 'msqrt', 'mroot', 'mstyle', 'mover', 'munder', 'munderover', 'mtable', 'mtr', 'mtd', 'mpadded', 'mphantom', 'menclose',
       'svg', 'g', 'defs', 'marker', 'path', 'line', 'polyline', 'polygon', 'rect', 'circle', 'ellipse', 'text', 'tspan', 'title', 'desc'],
     allowedAttributes: {
-      '*': ['id', 'class', 'role', 'aria-label', 'aria-roledescription', 'fill', 'stroke'],
-      a: ['href', 'title'], img: ['src', 'alt', 'title'], ol: ['start'], input: [{ name: 'type', values: ['checkbox'] }, 'checked', 'disabled'],
-      th: ['style'], td: ['style'],
+      '*': ['id', 'class', 'dir', 'role', 'aria-label', 'aria-roledescription', 'fill', 'stroke'],
+      a: ['href', 'title', 'name'],
+      abbr: ['title'],
+      img: ['src', 'alt', 'title', 'width', 'height', 'align'],
+      p: ['align', 'style'],
+      div: ['align', 'style'],
+      h1: ['align', 'style'], h2: ['align', 'style'], h3: ['align', 'style'],
+      h4: ['align', 'style'], h5: ['align', 'style'], h6: ['align', 'style'],
+      ol: ['start', 'type', 'reversed'],
+      li: ['value'],
+      details: ['open'],
+      input: [{ name: 'type', values: ['checkbox'] }, 'checked', 'disabled'],
+      table: ['align', 'width'],
+      tr: ['align', 'valign'],
+      th: ['style', 'align', 'valign', 'width', 'height', 'colspan', 'rowspan', 'scope'],
+      td: ['style', 'align', 'valign', 'width', 'height', 'colspan', 'rowspan'],
+      col: ['span', 'width', 'align', 'valign'],
+      colgroup: ['span', 'width', 'align', 'valign'],
       math: ['xmlns', 'display'], annotation: ['encoding'],
       mi: ['mathvariant'], mo: ['stretchy', 'fence', 'separator'], mspace: ['width', 'height', 'depth'], mpadded: ['width', 'height', 'depth', 'lspace', 'voffset'],
       svg: ['xmlns', 'viewBox', 'width', 'height', 'preserveAspectRatio', 'font-family', 'font-size'], g: ['transform'],
@@ -169,22 +222,26 @@ export async function renderMarkdownWith(markdown: string, { resolveImage, rende
       circle: ['cx', 'cy', 'r', 'transform'], ellipse: ['cx', 'cy', 'rx', 'ry', 'transform'],
       text: ['x', 'y', 'dx', 'dy', 'transform', 'text-anchor'], tspan: ['x', 'y', 'dx', 'dy'],
     },
-    parser: { lowerCaseTags: false, lowerCaseAttributeNames: false },
     allowedStyles: {
-      th: { 'text-align': [/^(left|center|right)$/] },
-      td: { 'text-align': [/^(left|center|right)$/] },
+      p: textAlign, div: textAlign, h1: textAlign, h2: textAlign, h3: textAlign, h4: textAlign, h5: textAlign, h6: textAlign,
+      th: textAlign, td: textAlign,
     },
     allowedSchemes: ['http', 'https', 'mailto'],
     allowedSchemesByTag: { img: ['http', 'https', 'asset', 'blob', 'data'] },
     allowProtocolRelative: false,
+    exclusiveFilter: frame => frame.tag === 'input' && frame.attribs.type !== 'checkbox',
     transformTags: {
       img: (tagName, attrs) => {
         const { src, ...rest } = attrs
-        return { tagName, attribs: src && safeUrl(src, true) ? attrs : rest }
+        const key = src?.trim()
+        const resolved = key && resolvedImages.has(key) ? resolvedImages.get(key) : key
+        return { tagName, attribs: resolved && safeUrl(resolved, true) ? { ...attrs, src: resolved } : rest }
       },
-      input: (_tag, attrs) => ({
-        tagName: 'input', attribs: { type: 'checkbox', class: 'task-list-item-checkbox', disabled: '', ...('checked' in attrs ? { checked: '' } : {}) },
-      }),
+      input: (_tag, attrs) => attrs.type?.toLowerCase() === 'checkbox'
+        ? { tagName: 'input', attribs: { type: 'checkbox', class: 'task-list-item-checkbox', disabled: '', ...('checked' in attrs ? { checked: '' } : {}) } }
+        : { tagName: 'input', attribs: {} },
+      svg: restoreSvgAttributes,
+      marker: restoreSvgAttributes,
       path: (name, attrs) => diagramShape(name, attrs, attrs.d ? 'none' : '#eef3ef'),
       line: (name, attrs) => diagramShape(name, attrs, 'none'),
       polyline: (name, attrs) => diagramShape(name, attrs, 'none'),
@@ -194,6 +251,22 @@ export async function renderMarkdownWith(markdown: string, { resolveImage, rende
       ellipse: (name, attrs) => diagramShape(name, attrs, '#eef3ef'),
     },
   })
+}
+
+const svgCamelAttributes: Record<string, string> = {
+  viewbox: 'viewBox',
+  preserveaspectratio: 'preserveAspectRatio',
+  refx: 'refX',
+  refy: 'refY',
+  markerwidth: 'markerWidth',
+  markerheight: 'markerHeight',
+  markerunits: 'markerUnits',
+}
+
+function restoreSvgAttributes(tagName: string, attribs: Record<string, string>) {
+  const next: Record<string, string> = {}
+  for (const [name, value] of Object.entries(attribs)) next[svgCamelAttributes[name] ?? name] = value
+  return { tagName, attribs: next }
 }
 
 function diagramShape(tagName: string, attribs: Record<string, string>, fill: string) {

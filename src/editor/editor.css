@@ -36,7 +36,9 @@
 :where(.document-theme #write) :where(.live-inline-preview, .live-block-preview) { white-space: normal; }
 :where(.document-theme #write) :where(.live-inline-preview) { display: inline-block; vertical-align: middle; }
 :where(.document-theme #write) :where(.live-inline-preview p) { display: inline; margin: 0; }
-:where(.document-theme #write) :where(.live-inline-preview img) { max-width: 100%; max-height: 22rem; }
+:where(.document-theme #write) :where(.live-inline-preview img) { max-width: 100%; max-height: 22rem; object-fit: contain; }
+:where(.document-theme #write) :where(.live-html-preview) { display: inline; vertical-align: baseline; }
+:where(.document-theme #write) :where(.live-html-preview a) { cursor: pointer; }
 :where(.document-theme #write) :where(.live-media-source) {
   color: var(--doc-muted);
   font: .85em var(--font-monospace, var(--doc-mono));

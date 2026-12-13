@@ -17,7 +17,10 @@ export type TableContext = {
   canRun(operation: TableOperation): boolean
   run(operation: TableOperation, firstColumn?: boolean): boolean
 }
-export type RenderOptions = { resolveImage?: (url: string) => string | Promise<string> }
+export type RenderOptions = {
+  resolveImage?: (url: string) => string | Promise<string>
+  allowHtml?: boolean
+}
 export type EditorOptions = {
   onChange: () => void
   onSelectionChange: () => void

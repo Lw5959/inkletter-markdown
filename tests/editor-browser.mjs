@@ -25,9 +25,17 @@ try {
     document.body.replaceChildren(paper)
     window.assets = []
     window.links = []
+    const sampleImage = (() => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 180 })
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = '#3b6b5d'
+      ctx.fillRect(0, 0, 320, 180)
+      return canvas.toDataURL('image/png')
+    })()
     window.editor = createEditor(host, {
       onChange() {}, onSelectionChange() {},
       async onAssetPaste(file) { window.assets.push(file.name) },
+      resolveImage(url) { return url.startsWith('docs/images/') ? sampleImage : url },
       onOpenLink(url) { window.links.push(url) },
     })
     window.renderMarkdown = renderMarkdown
@@ -233,6 +241,120 @@ try {
   await graph.getByText('完成', { exact: true }).waitFor()
   assert.equal(await page.evaluate(() => window.editor.getMarkdown()), oldGraph)
   assert.doesNotMatch(await page.locator('#write .cm-content').innerText(), /```mermaid/)
+
+  const htmlDoc = [
+    '# Xiaomi Pad 5 Pro (`elish`)',
+    '',
+    '<p align="left">',
+    '  <b>简体中文</b> · <a href="README.en.md">English</a>',
+    '</p>',
+    '',
+    '<table>',
+    '  <tr>',
+    '    <td align="center" width="46%" rowspan="2">',
+    '      <img src="docs/images/device.png" alt="设备参数" width="100%" />',
+    '      <br />',
+    '      <sub><b>设置 -> 我的设备</b><br /><code>6.18.32</code></sub>',
+    '    </td>',
+    '    <td align="center" width="54%">',
+    '      <img src="docs/images/desktop.png" alt="横屏桌面" width="100%" />',
+    '      <br />',
+    '      <sub><b>横屏桌面</b></sub>',
+    '    </td>',
+    '  </tr>',
+    '  <tr>',
+    '    <td align="center" width="54%">',
+    '      <img src="docs/images/blur.png" alt="毛玻璃" width="100%" />',
+    '      <br />',
+    '      <sub><b>控制中心</b></sub>',
+    '    </td>',
+    '  </tr>',
+    '  <tr>',
+    '    <td align="center" colspan="2">',
+    '      <img src="docs/images/splash.png" alt="开机画面" width="68%" />',
+    '      <br />',
+    '      <sub><b>引导交接</b></sub>',
+    '    </td>',
+    '  </tr>',
+    '</table>',
+    '',
+    '<details>',
+    '<summary>展开细节</summary>',
+    '',
+    '**Markdown 内容**',
+    '',
+    '</details>',
+    '',
+    '行内 <b>粗体</b>、<kbd>Ctrl</kbd>、<u>下划线</u>、第一行<br />第二行，泛型 Vec<u8> 保持原文。',
+    '',
+    '<script>window.__xssRan = true</script>',
+  ].join('\n')
+  await page.evaluate(source => {
+    window.editor.setMode('live')
+    window.editor.setMarkdown(source)
+    window.editor.select({ anchor: 0, head: 0 })
+  }, htmlDoc)
+  const htmlBlocks = content.locator('.live-html-block-preview')
+  await htmlBlocks.nth(1).waitFor()
+  await content.locator('.live-html-block-preview table img').first().waitFor()
+  const renderedHtml = await page.evaluate(async () => {
+    const imgs = [...document.querySelectorAll('#write .live-html-block-preview table img')]
+    await Promise.all(imgs.map(img => img.decode()))
+    const writeWidth = document.querySelector('#write').getBoundingClientRect().width
+    const table = document.querySelector('#write .live-html-block-preview table')
+    const rowspanCell = table.querySelector('td[rowspan="2"]')
+    const singleCell = table.querySelectorAll('tr')[0].querySelectorAll('td')[1]
+    return {
+      text: document.querySelector('#write .cm-content').innerText,
+      pAlign: document.querySelector('#write .live-html-block-preview p')?.getAttribute('align'),
+      colspan: table.querySelector('td[colspan="2"]')?.getAttribute('colspan'),
+      tableFits: table.getBoundingClientRect().width <= writeWidth + 1,
+      rowspanTaller: rowspanCell.getBoundingClientRect().height > singleCell.getBoundingClientRect().height,
+      loadedImages: imgs.filter(img => img.naturalWidth > 0 && img.getBoundingClientRect().width > 0).length,
+      xssRan: Boolean(window.__xssRan),
+    }
+  })
+  assert.equal(renderedHtml.pAlign, 'left')
+  assert.equal(renderedHtml.colspan, '2')
+  assert.ok(renderedHtml.tableFits)
+  assert.ok(renderedHtml.rowspanTaller)
+  assert.equal(renderedHtml.loadedImages, 4)
+  assert.equal(renderedHtml.xssRan, false)
+  assert.doesNotMatch(renderedHtml.text, /<p align="left">|<table>|<td align=/)
+  await htmlBlocks.first().getByRole('link', { name: 'English' }).click()
+  assert.equal(await page.evaluate(() => window.links.at(-1)), 'README.en.md')
+  await htmlBlocks.first().getByText('简体中文', { exact: true }).click()
+  await content.locator('.cm-line').getByText('<p align="left">', { exact: true }).waitFor()
+  await page.evaluate(() => window.editor.select({ anchor: 0, head: 0 }))
+  await htmlBlocks.first().getByRole('link', { name: 'English' }).waitFor()
+
+  // 滚动到文档底部，验证虚拟视窗之外的跨空行 <details> 容器与行内 HTML 正常挂载。
+  await page.evaluate(() => {
+    const paper = document.querySelector('.document-theme')
+    paper.scrollTop = paper.scrollHeight
+  })
+  const detailsBlock = content.locator('.live-html-block-preview details')
+  await detailsBlock.waitFor()
+  await content.locator('.live-html-preview b').waitFor()
+  const lowerHtml = await page.evaluate(() => ({
+    text: document.querySelector('#write .cm-content').innerText,
+    inlineBold: document.querySelector('#write .live-html-preview b')?.textContent,
+    inlineKbd: document.querySelector('#write .live-html-preview kbd')?.textContent,
+    inlineUnderline: document.querySelector('#write .live-html-preview u')?.textContent,
+    hasBr: Boolean(document.querySelector('#write .live-html-preview br')),
+    xssRan: Boolean(window.__xssRan),
+  }))
+  assert.equal(lowerHtml.inlineBold, '粗体')
+  assert.equal(lowerHtml.inlineKbd, 'Ctrl')
+  assert.equal(lowerHtml.inlineUnderline, '下划线')
+  assert.ok(lowerHtml.hasBr)
+  assert.equal(lowerHtml.xssRan, false)
+  assert.match(lowerHtml.text, /Vec<u8>/)
+  await detailsBlock.locator('summary').click()
+  assert.equal(await detailsBlock.evaluate(el => el.open), true)
+  await content.locator('.live-html-preview b').click()
+  assert.equal(await content.locator('.live-media-source').innerText(), '<b>粗体</b>')
+  assert.equal(await page.evaluate(() => window.editor.getMarkdown()), htmlDoc)
 
   if (!isWebKit) {
     await page.evaluate(() => {
