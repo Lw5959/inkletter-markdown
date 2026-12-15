@@ -1,5 +1,22 @@
 # 验收与性能
 
+## 0.2.39 标签、图片与慢启动（2026-12-15）
+
+- macOS 27.3 Apple Silicon：`lsd` 的 `com.apple.launchservices:db` 日志在 `_CSStoreCreateWithURL` 中报告 `NSCocoaErrorDomain 260` / `ENOENT`。当前账户的 `com.apple.LaunchServices.dv/SystemDataOnly-com.apple.LaunchServices-…-v2.csstore` 缺失，主索引完好。WebContent 在加载前两次等待 Launch Services 更新，各约 5 秒。应用本身不修改系统索引。
+- 修复前：`startup` 从新进程打开带 BOM 和混合换行的 Markdown。632 ms 时原生文本视图已接收中文及表情，10,546 ms 时正式编辑器接手，验证 UTF-16 光标、一次撤销、原始换行和磁盘内容。`finder-open` 首份文档就绪 11,174 ms，另一次 `measure` 从进程启动到 WebKit 帧耗时 22,877 ms。
+- 备份偏好并重建当前用户的 Launch Services 注册索引后，`lsd` 记录 `Saved system content database`，WebKit 记录 `Received Launch Services database`，不再超时。`startup` 正式编辑器就绪 546 ms，`finder-open` 首份文档就绪 613 ms。再次重启用户级 `lsd` 后索引标识不变，`measure` 首帧 509 ms，1 MiB 打开 59 ms，正文 34 次输入到下一帧 P95 为 18 ms，10 MiB 打开 115 ms、末尾追加、保存 89 ms 并回读成功。三份关联偏好和抽查的九类默认打开方式一致。上述为独立 QA 构建单次实测，未重启整机。
+- `windows` 从后台标签菜单移出带未保存修改的 TXT，验证选区、源码模式、撤销、路径去重、两窗口分别保存和重启恢复。Ego Browser 补测标签右键、拖离、Esc 取消、最近文件、文件树、快速打开与图片预览菜单。未在原生窗口间实拖。
+- `clipboard` 通过 macOS 系统剪贴板复制右击的 1254 × 1254 本地 PNG 和反向选中的 16 × 12 内嵌 PNG，分别粘贴成文档附件并读回尺寸，最后一张为 PNG 二进制且无文本类型。源码与混合选区仍走文本复制。
+- Android 16 ARM64 模拟器经系统文件选择器打开样稿。长按图片复制与预览页复制均展示系统图片缩略图，剪贴板授予 `clipboard-images` URI 读取权限。长按链接和表格、返回、长按后台标签并切换通过。真机和第三方应用接收图片待验。
+- `pnpm check`、非浏览器 Vitest 30 项、Rust 桌面 31 项及生产前端、macOS arm64 应用包和 Android arm64 APK 构建通过。未运行依赖本机 Chrome 的导出测试及 Playwright 套件，未验收 Windows 或 Intel Mac。
+
+## 0.2.39 安装包
+
+- macOS Apple Silicon 和 Intel 两份 DMG 均通过 `hdiutil verify`。只读挂载后与对应更新归档逐文件比对一致，应用标识为 `io.inkletter.markdown`，版本为 `0.2.39`，分别为 arm64 和 x86_64 单架构。两种分发方式均通过严格临时签名验证，未公证。
+- Windows x64 NSIS 安装包通过 `7z` 完整性检查，解出主程序核对 x64 架构、版本号和 NSIS 标记。未进行 Windows 安装实测。
+- Android ARM64 APK 的 `versionCode` 为 2039，包名及签名证书 SHA-256 与 0.2.38 一致，通过 16 KiB 对齐与 v2/v3 签名校验。
+- 三个桌面更新包与 Gitee `latest.json` 签名均通过应用配置公钥验证，签名绑定版本 `0.2.39`。本地两套 `SHA256SUMS` 及清单中的下载地址、签名和 Gitee APK 大小、摘要均已核对。
+
 ## 实时预览与源码展开
 
 - macOS 原生 Tauri 测试窗口打开含引用、相对链接、本地图片、Mermaid 和公式的 Markdown。默认显示渲染结果，逐项点击可展开源码，移到下一项时收起，展开链接后可以打开磁盘上的相对文档。
@@ -368,6 +385,8 @@ qa_config=$(node -p 'JSON.stringify({identifier:"io.inkletter.markdown.qa",build
 pnpm tauri build --features qa --config "$qa_config" --no-bundle --ci
 node scripts/native-qa.mjs src-tauri/target/release/inkletter measure
 ```
+
+`startup` 用于在 macOS 慢启动环境验证原生首屏输入与正式编辑器交接。`clipboard` 会实际替换系统剪贴板，运行前请保留需要的内容。两者均替换示例命令最后的 `measure` 参数。
 
 完整验收用 `full` 参数。用 `titlebar` 模拟 WebView 停在旧尺寸，再通过标题栏双击放大和还原，核对 AppKit、WebView、网页视口和状态栏的位置。用 `windows` 在真实窗口核对 Markdown、TXT 同时打开、重复打开聚焦、独立撤销、插件和更新开窗，以及取消或确认放弃编辑。用 `vault` 验证保存测试密钥和重启后鉴权。要核对 macOS 文件关联，给 QA 构建打包 `.app`，将路径传给 `INKLETTER_QA_FINDER_BUNDLE` 后运行 `finder-open`。设置 `INKLETTER_QA_FINDER_WARM=1` 可复测已有空白窗口时的打开方式。用 `opencode` 离线安装插件，检查工作区授权，再按生成的配置测试 MCP 搜索、读取、选区、建议和审阅保存。
 
