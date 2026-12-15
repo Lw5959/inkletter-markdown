@@ -220,6 +220,14 @@ async fn android_image(uri: String, documents: State<'_, Documents>) -> Result<S
 }
 
 #[tauri::command]
+async fn android_copy_image(data: String, documents: State<'_, Documents>) -> Result<(), String> {
+    documents
+        .plugin
+        .run_mobile_plugin("copyImage", json!({ "data": data }))
+        .map_err(err)
+}
+
+#[tauri::command]
 async fn android_ai_attachment(
     uri: String,
     documents: State<'_, Documents>,
@@ -434,6 +442,7 @@ pub fn run() {
             android_read,
             android_launch_document,
             android_image,
+            android_copy_image,
             android_ai_attachment,
             android_write,
             android_load_session,

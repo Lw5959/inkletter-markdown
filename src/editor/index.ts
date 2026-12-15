@@ -8,6 +8,7 @@ import { parser } from '@lezer/markdown'
 import { markdownSyntax } from './syntax'
 import type { Editor, EditorContext, EditorMode, EditorOptions, OutlineEntry, Presentation, Selection, TableContext, TableOperation } from '../contracts'
 import { coalesceEndings, encode, encodedOffset, locate, originalOffset, originalSlice, rawBuffer, rawHistory, restoreRaw } from './buffer'
+import { exportHistory, restoreHistory } from './transfer'
 import { applyFormat, blockFormats, lineFormats } from './formats'
 import { liveDecoration, liveInsertionPoint } from './live'
 import { closeTableEdit, editingTable, focusTableCell, tableTarget } from './live-table'
@@ -353,14 +354,19 @@ export function createEditor(host: HTMLElement, options: EditorOptions): Editor 
   }
 
   return {
-    setMarkdown(value) {
+    setMarkdown(value, savedHistory) {
       window.cancelAnimationFrame(scrollFrame)
-      const { doc, raw } = encode(value)
-      view.setState(EditorState.create({ doc, extensions: extensions().concat(rawBuffer.init(() => raw)) }))
+      if (savedHistory) {
+        view.setState(restoreHistory(value, savedHistory, extensions()))
+      } else {
+        const { doc, raw } = encode(value)
+        view.setState(EditorState.create({ doc, extensions: extensions().concat(rawBuffer.init(() => raw)) }))
+      }
       scrollHost.scrollTop = 0
     },
     getMarkdown: () => originalSlice(view.state.doc, view.state.field(rawBuffer)),
     getSelection,
+    selectedImage: () => currentMode === 'live' ? live.selectedImage(view) : undefined,
     getPosition: () => ({ ...getSelection(), scroll: scrollHost.scrollTop }),
     restorePosition(position) {
       select(position, false)
@@ -369,11 +375,13 @@ export function createEditor(host: HTMLElement, options: EditorOptions): Editor 
     captureBuffer() {
       const state = view.state
       const top = scrollHost.scrollTop
-      return () => {
-        // 每份缓冲区保留 CodeMirror 的撤销历史、原文换行和选区。
-        view.setState(state)
-        view.dispatch({ effects: [mode.reconfigure(modeExtensions()), presentation.reconfigure(displayExtensions())] })
-        restoreScroll(top)
+      return {
+        restore() {
+          view.setState(state)
+          view.dispatch({ effects: [mode.reconfigure(modeExtensions()), presentation.reconfigure(displayExtensions())] })
+          restoreScroll(top)
+        },
+        exportHistory: () => exportHistory(state),
       }
     },
     contextAt,

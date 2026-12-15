@@ -56,7 +56,7 @@ export function bindContextMenu(
   keyboard?: { target: HTMLElement; selected: () => Element | null },
 ) {
   function open(event: Event, point?: { x: number; y: number }, target = event.target as Element | null) {
-    if (event.defaultPrevented || !target?.closest || target.closest('input, textarea, select, [inert], .yy-mobile')) return
+    if (event.defaultPrevented || !target?.closest || target.closest('input:not([type="checkbox"]), textarea, select, [inert], .yy-mobile')) return
     const items = commands(target, point)
     if (!items.some(Boolean)) return
     event.preventDefault()

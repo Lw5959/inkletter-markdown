@@ -1,4 +1,7 @@
-use crate::store::err;
+use crate::{
+    files::{FileSnapshot, Recovery},
+    store::err,
+};
 use block2::RcBlock;
 use objc2::{
     MainThreadMarker, MainThreadOnly, msg_send,
@@ -7,12 +10,13 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions as Resize, NSUserInterfaceItemIdentification, NSView,
+    NSAutoresizingMaskOptions as Resize, NSColor, NSFont, NSTextField, NSTextView,
+    NSUserInterfaceItemIdentification, NSView,
     NSViewFrameDidChangeNotification, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
     NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_foundation::{
-    NSError, NSNotification, NSNotificationCenter, NSObjectProtocol, NSPoint, NSRect, NSSize,
+    NSError, NSNotification, NSNotificationCenter, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize, NSString,
     ns_string,
 };
 use objc2_web_kit::{WKContentWorld, WKWebView};
@@ -32,6 +36,7 @@ struct ResizeObserver {
 
 thread_local! {
     static RESIZE_OBSERVERS: RefCell<HashMap<String, ResizeObserver>> = RefCell::new(HashMap::new());
+    static STARTUP_EDITORS: RefCell<HashMap<String, StartupEditor>> = RefCell::new(HashMap::new());
 }
 
 fn fit_webview(view: &NSView) {
@@ -109,6 +114,7 @@ pub fn sync_webview_on_resize(window: &WebviewWindow) {
         if matches!(event, WindowEvent::Destroyed) {
             let label = label.clone();
             let _ = webview.run_on_main_thread(move || {
+                STARTUP_EDITORS.with(|items| items.borrow_mut().remove(&label));
                 if let Some(observer) =
                     RESIZE_OBSERVERS.with(|observers| observers.borrow_mut().remove(&label))
                 {
@@ -419,8 +425,47 @@ pub async fn titlebar_apply(
     receiver.await.map_err(err)?
 }
 
-/// 慢启动（如系统 Launch Services 阻塞）时在主/文档窗口上显示主题匹配的原生加载占位层，避免裸露空白窗体。
-pub fn show_loading_overlay(window: &WebviewWindow, dark: bool) {
+pub enum StartupContent {
+    New,
+    File(FileSnapshot),
+    Transfer(String),
+    Waiting,
+}
+
+struct StartupEditor {
+    view: Retained<NSTextView>,
+    file: Option<FileSnapshot>,
+}
+
+// 只在主线程读取 AppKit。关闭时也走原有恢复文件，不直接写用户的 Markdown。
+pub fn startup_draft(label: &str) -> Option<Recovery> {
+    STARTUP_EDITORS.with(|items| {
+        let items = items.borrow();
+        let editor = items.get(label)?;
+        let file = editor.file.as_ref();
+        let text = editor.view.string().to_string();
+        if text == file.map_or("", |file| &file.text) {
+            return None;
+        }
+        let range = editor.view.selectedRange();
+        Some(Recovery {
+            path: file.map(|file| file.path.clone()),
+            title: file.map_or_else(|| "未命名.md".into(), |file| file.name.clone()),
+            text,
+            bom: file.is_some_and(|file| file.bom),
+            base_version: file.map(|file| file.version.clone()),
+            anchor: range.location,
+            head: range.location + range.length,
+            mode: "source".into(),
+            others: Vec::new(),
+            scroll: None,
+        })
+    })
+}
+
+/// WebKit 等待 Launch Services 时先用 AppKit 编辑源码。恢复确认、移窗交接和未读完的文件不开放输入。
+pub fn show_loading_overlay(window: &WebviewWindow, dark: bool, source: StartupContent) {
+    let label = window.label().to_owned();
     let _ = window.with_webview(move |webview| {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
@@ -464,99 +509,74 @@ pub fn show_loading_overlay(window: &WebviewWindow, dark: bool) {
             }
         }
 
-        let box_w = 240.0_f64;
-        let box_h = 136.0_f64;
-        let center = NSView::initWithFrame(
-            NSView::alloc(mtm),
-            NSRect::new(
-                NSPoint::new(
-                    ((bounds.size.width - box_w) / 2.0).round(),
-                    ((bounds.size.height - box_h) / 2.0).round(),
-                ),
-                NSSize::new(box_w, box_h),
-            ),
-        );
-        center.setAutoresizingMask(
-            Resize::ViewMinXMargin
-                | Resize::ViewMaxXMargin
-                | Resize::ViewMinYMargin
-                | Resize::ViewMaxYMargin,
-        );
-
-        if let (Some(app_cls), Some(img_view_cls)) =
-            (AnyClass::get(c"NSApplication"), AnyClass::get(c"NSImageView"))
-        {
-            unsafe {
-                let shared_app: *mut AnyObject = msg_send![app_cls, sharedApplication];
-                let icon: *mut AnyObject = if shared_app.is_null() {
-                    std::ptr::null_mut()
-                } else {
-                    msg_send![shared_app, applicationIconImage]
-                };
-                if !icon.is_null() {
-                    let view: Retained<NSView> = msg_send![img_view_cls, new];
-                    view.setFrame(NSRect::new(NSPoint::new(88.0, 68.0), NSSize::new(64.0, 64.0)));
-                    let _: () = msg_send![&*view, setImage: icon];
-                    center.addSubview(&view);
-                }
-            }
-        }
-
-        if let Some(spinner_cls) = AnyClass::get(c"NSProgressIndicator") {
-            unsafe {
-                let spinner: Retained<NSView> = msg_send![spinner_cls, new];
-                spinner.setFrame(NSRect::new(NSPoint::new(110.0, 36.0), NSSize::new(20.0, 20.0)));
-                let _: () = msg_send![&*spinner, setStyle: 1_usize];
-                let _: () = msg_send![&*spinner, setControlSize: 1_usize];
-                let _: () = msg_send![&*spinner, setIndeterminate: true];
-                let _: () = msg_send![&*spinner, startAnimation: std::ptr::null::<AnyObject>()];
-                center.addSubview(&spinner);
-            }
-        }
-
-        if let Some(label_cls) = AnyClass::get(c"NSTextField") {
-            unsafe {
-                let label: Option<Retained<NSView>> =
-                    msg_send![label_cls, labelWithString: ns_string!("正在启动墨笺…")];
-                if let Some(label) = label {
-                    if let Some(color_cls) = AnyClass::get(c"NSColor") {
-                        let text_color: *mut AnyObject = msg_send![color_cls, secondaryLabelColor];
-                        if !text_color.is_null() {
-                            let _: () = msg_send![&*label, setTextColor: text_color];
-                        }
-                    }
-                    let _: () = msg_send![&*label, sizeToFit];
-                    let size = label.frame().size;
-                    label.setFrame(NSRect::new(
-                        NSPoint::new(((box_w - size.width) / 2.0).round(), 8.0),
-                        size,
-                    ));
-                    center.addSubview(&label);
-                }
-            }
-        }
-
-        overlay.addSubview(&center);
+        let message = match source {
+            StartupContent::Transfer(_) => ns_string!("正在移动标签页，接收完成后可编辑…"),
+            StartupContent::Waiting => ns_string!("正在载入文档…"),
+            _ => ns_string!("可以先编辑 Markdown，实时预览正在加载…"),
+        };
+        let status = NSTextField::labelWithString(message, mtm);
+        status.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        status.setFrame(NSRect::new(
+            NSPoint::new(94., bounds.size.height - 32.),
+            NSSize::new(bounds.size.width - 110., 20.),
+        ));
+        status.setAutoresizingMask(Resize::ViewWidthSizable | Resize::ViewMinYMargin);
+        overlay.addSubview(&status);
         root.addSubview_positioned_relativeTo(&overlay, NSWindowOrderingMode::Above, None);
+        let (text, file, editable) = match source {
+            StartupContent::Waiting => return,
+            StartupContent::New => (NSString::new(), None, true),
+            StartupContent::File(file) => (NSString::from_str(&file.text), Some(file), true),
+            // 移窗回执前仍由原窗口保管撤销栈和草稿，第二份可写副本会造成分叉。
+            StartupContent::Transfer(text) => (NSString::from_str(&text), None, false),
+        };
+        let scroll = NSTextView::scrollableTextView(mtm);
+        scroll.setFrame(NSRect::new(
+            NSPoint::new(0., 0.),
+            NSSize::new(bounds.size.width, bounds.size.height - HEIGHT),
+        ));
+        scroll.setAutoresizingMask(Resize::ViewWidthSizable | Resize::ViewHeightSizable);
+        let view = scroll.documentView().unwrap().downcast::<NSTextView>().unwrap();
+        view.setEditable(editable);
+        view.setRichText(false);
+        view.setImportsGraphics(false);
+        view.setAllowsUndo(true);
+        view.setAutomaticQuoteSubstitutionEnabled(false);
+        view.setAutomaticDashSubstitutionEnabled(false);
+        view.setAutomaticTextReplacementEnabled(false);
+        view.setAutomaticSpellingCorrectionEnabled(false);
+        view.setFont(Some(&NSFont::monospacedSystemFontOfSize_weight(16., 0.)));
+        view.setTextContainerInset(NSSize::new(36., 24.));
+        view.setString(&text);
+        view.setSelectedRange(NSRange::new(0, 0));
+        overlay.addSubview(&scroll);
+        ns_window.makeFirstResponder(Some(&view));
+        if editable {
+            STARTUP_EDITORS.with(|items| items.borrow_mut().insert(label, StartupEditor { view, file }));
+        }
     });
 }
 
-/// 前端首帧就绪后移除原生加载占位层。
-pub fn hide_loading_overlay(window: &WebviewWindow) {
-    let _ = window.with_webview(move |webview| {
-        let Some(ns_window) = (unsafe { webview.ns_window().cast::<NSWindow>().as_ref() }) else {
-            return;
-        };
-        let Some(root) = ns_window.contentView() else {
-            return;
-        };
-        let marker = ns_string!("io.inkletter.loading");
-        for view in &root.subviews() {
-            if view.identifier().as_deref() == Some(marker) {
-                view.removeFromSuperview();
+pub async fn hide_loading_overlay(window: &WebviewWindow) -> Result<Option<Recovery>, String> {
+    let (send, receive) = oneshot::channel();
+    let label = window.label().to_owned();
+    window.with_webview(move |webview| {
+        let Some(ns_window) = (unsafe { webview.ns_window().cast::<NSWindow>().as_ref() }) else { return };
+        // 先让输入法结束组合再读取文本，避免交接时漏掉最后一个字。
+        let native = unsafe { webview.inner().cast::<NSView>().as_ref() };
+        ns_window.makeFirstResponder(native.map(|view| &**view));
+        let draft = startup_draft(&label);
+        STARTUP_EDITORS.with(|items| items.borrow_mut().remove(&label));
+        if let Some(root) = ns_window.contentView() {
+            for view in &root.subviews() {
+                if view.identifier().as_deref() == Some(ns_string!("io.inkletter.loading")) {
+                    view.removeFromSuperview();
+                }
             }
         }
-    });
+        let _ = send.send(draft);
+    }).map_err(err)?;
+    receive.await.map_err(err)
 }
 
 #[cfg(feature = "qa")]

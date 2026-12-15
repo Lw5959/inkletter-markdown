@@ -31,6 +31,31 @@ pub async fn image_data(document: PathBuf, image: PathBuf) -> Result<String, Str
     data_uri(&resolved(&document, &image)?, false)
 }
 
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn clipboard_write_image(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardTypePNG};
+    use objc2_foundation::{NSData, NSDictionary};
+
+    // 原生菜单触发的复制不依赖 WebKit 的用户手势授权，剪贴板中只放 PNG 二进制。
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("未收到图片数据".into());
+    };
+    let mut data = NSData::with_bytes(bytes);
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let bitmap = NSBitmapImageRep::imageRepWithData(&data).ok_or("无法读取图片")?;
+        data = unsafe {
+            bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+        }.ok_or("无法转换图片")?;
+    }
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    if !board.setData_forType(Some(&data), unsafe { NSPasteboardTypePNG }) {
+        return Err("无法写入系统剪贴板".into());
+    }
+    Ok(())
+}
+
 fn media_subdir(document: &Path) -> Result<String, String> {
     let label = document
         .file_stem()

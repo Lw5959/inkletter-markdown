@@ -12,7 +12,7 @@ import { showUpdate } from './ui/update-dialog'
 import { showAbout } from './ui/about-dialog'
 
 type Case = {
-  phase: 'full' | 'recover' | 'measure' | 'titlebar' | 'opencode' | 'windows' | 'recover-windows' | 'writing-live' | 'finder-open' | 'vault' | 'vault-recover'
+  phase: 'full' | 'recover' | 'measure' | 'startup' | 'titlebar' | 'opencode' | 'windows' | 'recover-windows' | 'clipboard' | 'writing-live' | 'finder-open' | 'vault' | 'vault-recover'
   epoch: number
   root: string
   guide: string
@@ -158,8 +158,14 @@ async function measure(ports: Ports, scenario: Case) {
   await ports.openPath(scenario.mb1, 1, false)
   await frame()
   result.open1MbMs = Math.round(performance.now() - start)
-  ports.editor.select({ anchor: 60, head: 60 })
+  // 原来的固定偏移 60 落在实时表格的替换组件内，不是可以直接键入的正文。
+  const paragraph = ports.text().indexOf('同一页中的长文档段落')
+  check(paragraph >= 0, '找到性能样稿正文')
+  const caret = paragraph + 3
+  await getCurrentWindow().setFocus()
+  ports.editor.select({ anchor: caret, head: caret })
   ports.editor.focus()
+  await frame()
   const inputMs: number[] = []
   for (let i = 0; i < 34; i++) {
     const t = performance.now()
@@ -167,7 +173,7 @@ async function measure(ports: Ports, scenario: Case) {
     await frame()
     inputMs.push(performance.now() - t)
   }
-  check(ports.text().includes('测'.repeat(34)), '原生文本输入抵达编辑缓冲区')
+  check(ports.text().slice(caret, caret + 34) === '测'.repeat(34), '原生文本输入抵达正文指定位置')
   result.inputP95Ms = Math.round(inputMs.sort((a, b) => a - b)[Math.ceil(inputMs.length * .95) - 1] * 10) / 10
   result.inputSamples = inputMs.length
   const frameIntervals: number[] = []
@@ -460,6 +466,49 @@ async function verifyMcpSuggestion(ports: Ports, path: string, original: string)
   check(await ports.saveFile() && (await native.read(path)).text.includes('MCP 已审阅段落'), '批准后可保存 MCP 修改')
 }
 
+async function verifyImageClipboard(ports: Ports, scenario: Case) {
+  await ports.action({ type: 'autosave', enabled: false })
+  await ports.openPath(scenario.guide)
+  await getCurrentWindow().setFocus()
+  // 固定 16×12 的透明 PNG。部分 WebKit 环境禁用画布回读，toDataURL 只会返回 data:,。
+  const sources = ['assets/icon.png', 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAYAAABr5z2BAAAANUlEQVR4AeyQsQ0AMAzC3P7/cwsHkOSASDBZ8uALvObCeRZkOiArADc4alVdOM+CTAdkBfABAAD//150EzcAAAAGSURBVAMA79EIGRiHR88AAAAASUVORK5CYII=']
+  const results = []
+  for (const [index, source] of sources.entries()) {
+    const markdown = `![图片](${source})`
+    ports.editor.replace(0, ports.text().length, markdown)
+    ports.editor.focus()
+    if (index === 0) {
+      const image = () => document.querySelector<HTMLImageElement>('#write .live-image-preview img')
+      await until(() => !!image()?.naturalWidth)
+      image()!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+      button(document.querySelector('.yy-context-menu')!, '复制图片').click()
+    } else {
+      ports.editor.select({ anchor: markdown.length, head: 0 })
+      await frame()
+      const selected = await ports.editor.selectedImage()
+      check(selected === source, `单图选区解析为原图（${selected?.length}/${source.length} 字符）`)
+      await invoke('qa_input', { operation: 'copy', character: '' })
+    }
+    const status = () => document.querySelector('.yy-status-detail')?.textContent
+    await until(() => status() === '已复制图片' || !!status()?.includes('无法复制'))
+    check(status() === '已复制图片', `图片写入系统剪贴板：${status()}`)
+    // 由系统实际粘贴回编辑器，核对生成的附件，不能以写入成功提示代替验收。
+    ports.editor.select({ anchor: markdown.length, head: markdown.length })
+    ports.editor.focus()
+    await invoke('qa_input', { operation: 'paste', character: '' })
+    await until(() => ports.text() !== markdown)
+    const pasted = imageLinks(ports.text().slice(markdown.length))[0]
+    check(pasted?.url.includes('.assets/') && !pasted.url.startsWith('data:'), '以图片附件粘贴')
+    const image = new Image()
+    image.src = await invoke('image_data', { document: scenario.guide, image: decodeURIComponent(pasted.url) })
+    await image.decode()
+    results.push([image.naturalWidth, image.naturalHeight])
+    await until(() => status() !== '已复制图片')
+  }
+  check(results[1][0] === 16 && results[1][1] === 12, '选中的内嵌图片保持原始像素')
+  return { contextMenu: results[0], selection: results[1] }
+}
+
 async function verifyWindows(ports: Ports, scenario: Case) {
   type Point = { x: number; y: number }
   type Size = { width: number; height: number }
@@ -476,6 +525,11 @@ async function verifyWindows(ports: Ports, scenario: Case) {
   await ports.openPath(scenario.plainText)
   const plainPath = (await native.read(scenario.plainText)).path
   check(ports.state.path === plainPath && ports.state.documentTabs?.length === 2, '同窗打开第二个标签页')
+  if (!scenario.finder) {
+    ports.editor.replace(0, 0, '移窗草稿\n')
+    ports.editor.select({ anchor: 0, head: 4 })
+    await ports.action({ type: 'mode', mode: 'source' })
+  }
   const originalTab = ports.state.documentTabs!.find(tab => tab.path === guidePath)!
   await ports.action({ type: 'document-tab', operation: 'select', id: originalTab.id })
   check(ports.text() === original + draft, '切换标签页保留未保存的原稿')
@@ -483,9 +537,16 @@ async function verifyWindows(ports: Ports, scenario: Case) {
   check((await native.preferences())?.desktopSession?.tabs.some(tab => tab.path === plainPath), '保存标签页会话')
   await ports.action({ type: 'restore-session', enabled: false })
   const plainTab = ports.state.documentTabs!.find(tab => tab.path === plainPath)!
-  await ports.action({ type: 'document-tab', operation: 'close', id: plainTab.id })
-  if (scenario.finder) await mark('finder-ready', {})
-  else await invoke('document_windows_open', { paths: [scenario.plainText], reuse: false })
+  if (scenario.finder) {
+    await ports.action({ type: 'document-tab', operation: 'close', id: plainTab.id })
+    await mark('finder-ready', {})
+  } else {
+    const tab = document.querySelector(`[data-tab-id="${plainTab.id}"]`)!
+    tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    button(document.querySelector('.yy-context-menu')!, '移到新窗口').click()
+    await until(() => ports.state.documentTabs?.length === 1 && !document.getElementById('app')!.inert, 18_000)
+    check(!await ports.openPath(plainPath) && ports.state.path === guidePath, '再次打开移出的文件不会产生重复标签')
+  }
   let editors = await editorWindows()
   for (let retry = 0; editors.length < 2 && retry < 100; retry++) {
     await wait(80)
@@ -1435,6 +1496,19 @@ export async function runNativeQa(ports: Ports) {
   try {
     const scenario = await config()
     const main = getCurrentWindow().label === 'main'
+    if (scenario.phase === 'startup') {
+      const editorMs = Date.now() - scenario.epoch
+      const original = await native.read(scenario.guide)
+      check(ports.state.path === original.path && original.bom, '启动文件和 BOM 正确')
+      if (ports.state.dirty) {
+        const input = '启动输入📝'
+        check(ports.text() === input + original.text && ports.editor.getSelection().head === input.length, '接续原生输入和 UTF-16 光标')
+        ports.editor.undo()
+      } else check(editorMs < 2000, '慢启动时应接收原生输入')
+      check(ports.text() === original.text, '启动编辑撤销后保留混合换行')
+      await mark('startup', { editorMs, unchangedAfterUndo: true })
+      return
+    }
     if (scenario.phase === 'recover-windows') {
       const expected = main ? '主窗口恢复草稿' : '第二窗口恢复草稿'
       check(ports.state.path?.endsWith(main ? '验收.md' : '纯文本.txt') &&
@@ -1443,7 +1517,15 @@ export async function runNativeQa(ports: Ports) {
       return
     }
     if (!main) {
-      if (scenario.phase === 'windows' && ports.state.path?.endsWith('纯文本.txt')) await testWindowDraft(ports, false)
+      if (scenario.phase === 'windows' && ports.state.path?.endsWith('纯文本.txt')) {
+        if (!scenario.finder) {
+          check(ports.state.mode === 'source' && ports.state.dirty && ports.text().startsWith('移窗草稿\n') &&
+            ports.editor.getSelection().head === 4, '移窗保留草稿、模式及选区')
+          ports.editor.undo()
+          check(ports.text() === (await native.read(scenario.plainText)).text, '移窗后撤销保留原始换行')
+        }
+        await testWindowDraft(ports, false)
+      }
       return
     }
     if (scenario.phase === 'finder-open') {
@@ -1487,6 +1569,7 @@ export async function runNativeQa(ports: Ports) {
       await mark('opencode', { reviewed: true })
     }
     else if (scenario.phase === 'windows') await mark('windows', await verifyWindows(ports, scenario))
+    else if (scenario.phase === 'clipboard') await mark('clipboard', await verifyImageClipboard(ports, scenario))
     else if (scenario.phase === 'writing-live') await mark('writing-live', await verifyLiveWriting(ports, scenario))
     else if (scenario.phase === 'recover') {
       check(ports.text() === scenario.recoveryText && ports.state.dirty && ports.state.mode === 'source', '强制结束后恢复内容和源码模式')

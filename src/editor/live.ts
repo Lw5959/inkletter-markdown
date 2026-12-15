@@ -683,6 +683,32 @@ function inlineDecoration(options: EditorOptions, outline?: () => OutlineEntry[]
       return used.size ? '\n\n' + [...used].join('\n') : ''
     }
 
+    selectedImage(view: EditorView) {
+      const { doc, selection } = view.state
+      const { from, to, empty } = selection.main
+      const tree = syntaxTree(view.state)
+      const selected = doc.sliceString(from, to)
+      const start = from + selected.length - selected.trimStart().length
+      let node = tree.resolveInner(start, 1)
+      while (node.parent && !/^(Image|Link|HTMLTag|HTMLBlock)$/.test(node.name)) node = node.parent
+      // 点击图片展开原文时光标在标记内部。框选时只接管完整单图，不覆盖部分源码或图文混选。
+      if (empty ? from <= node.from || from >= node.to : start !== node.from || from + selected.trimEnd().length !== node.to) return
+      if (node.name === 'Link') {
+        const image = node.getChild('Image')
+        const [open, close] = node.getChildren('LinkMark')
+        if (!image || image.from !== open?.to || image.to !== close?.from) return
+        node = image
+      }
+      if (node.name !== 'Image' && !(/^HTML/.test(node.name) && /^<img\b[^>]*>$/i.test(doc.sliceString(node.from, node.to)))) return
+      // 选区变化会重建组件，不能依赖上一帧的 img 节点。沿用预览的引用定义和资源访问设置。
+      const source = mediaSource(node, doc) + this.mediaDefinitions(node, doc, tree)
+      return renderMarkdown(source, options).then(html => {
+        const template = view.dom.ownerDocument.createElement('template')
+        template.innerHTML = html
+        return template.content.querySelector('img')?.getAttribute('src') ?? ''
+      })
+    }
+
     build(view: EditorView) {
       const { doc, selection, readOnly } = view.state
       let ranges: Range<Decoration>[] = []
@@ -792,7 +818,8 @@ function inlineDecoration(options: EditorOptions, outline?: () => OutlineEntry[]
             }
             const footnote = name === 'Link' && doc.sliceString(from, from + 2) === '[^'
             const bareUrl = name === 'URL' && !parent?.match(/^(?:Link|Autolink|Image|LinkReference)$/)
-            if (!footnote && (mediaNodes.has(name) || bareUrl) && to - from <= 128_000) {
+            // 嵌入图片的 data URL 很容易超过普通链接上限，仍需保留预览和图片右键入口。
+            if (!footnote && (name === 'Image' || ((mediaNodes.has(name) || bareUrl) && to - from <= 128_000))) {
               const definitions = this.mediaDefinitions(node.node, doc, tree)
               const isImage = name === 'Image'
               const hasPreview = bareUrl || Boolean(node.node.getChild('URL')) || Boolean(definitions)
@@ -965,6 +992,7 @@ function inlineDecoration(options: EditorOptions, outline?: () => OutlineEntry[]
 
 export function liveDecoration(options: EditorOptions, outline: () => OutlineEntry[], jump: (from: number) => void) {
   const cellInline = inlineDecoration(options)
+  const inline = inlineDecoration(options, outline, jump)
   function refreshBlocks(view: EditorView) {
     if (view.composing) return
     const before = view.state.field(blockPreviews)
@@ -974,7 +1002,7 @@ export function liveDecoration(options: EditorOptions, outline: () => OutlineEnt
     }
   }
   const extensions = [
-    blockPreviews, blockProjection(refreshBlocks), inlineDecoration(options, outline, jump),
+    blockPreviews, blockProjection(refreshBlocks), inline,
     EditorView.inputHandler.of((view, from, to, text, insert) => {
       if (from !== to || !text || !view.state.selection.main.empty) return false
       const point = liveInsertionPoint(view, from)
@@ -989,5 +1017,5 @@ export function liveDecoration(options: EditorOptions, outline: () => OutlineEnt
       return true
     }),
   ]
-  return { extensions, refreshBlocks }
+  return { extensions, refreshBlocks, selectedImage: (view: EditorView) => view.plugin(inline)?.selectedImage(view) }
 }

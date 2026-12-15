@@ -1,6 +1,7 @@
 import './dialogs.css'
 import { markdownDiff } from './suggestions'
 import { el } from './ui/helpers'
+import { bindContextMenu, buttonCommand, copyCommand, selectedText } from './ui/context-menu'
 import { dismissOnBackdrop } from './ui/dialog-dismiss'
 import type { createPages } from './ui/pages'
 import { openDesktopWindow } from './ui/desktop-window'
@@ -72,7 +73,12 @@ export async function chooseList(title: string, detail: string, choices: Choice[
   const list = el('div', { className: 'app-history-list', attrs: { 'aria-label': '可用版本', 'data-page-scroll': '' } })
   const cancel = addButton(controls, '关闭', '', false)
   cancel.autofocus = !pages
-  for (const option of choices) addButton(list, option.label, option.value)
+  for (const option of choices) {
+    const version = addButton(list, option.label, option.value)
+    if (!pages) bindContextMenu(version, '历史版本操作', () => [
+      buttonCommand('对比此版本', version), copyCommand('复制版本信息', option.label, version),
+    ])
+  }
   form.append(list, controls)
   if (!pages) return present(element)
   form.querySelector('h2')?.remove()
@@ -122,7 +128,17 @@ export async function reviewChanges(
   cancel.autofocus = !pages
   const confirm = addButton(controls, apply, 'apply', true)
   let active: HTMLButtonElement | undefined
+  let current = entries[0]
+  // 复制原文或修改稿时排除差异前缀。恢复和批量写回仍需从原确认按钮执行。
+  if (!pages) bindContextMenu(preview, '差异预览操作', () => {
+    const selection = selectedText(preview)
+    return [
+      ...(selection ? [copyCommand('复制所选文字', selection, preview)] : []),
+      copyCommand('复制原文', current.text, preview), copyCommand('复制修改后内容', current.replacement, preview),
+    ]
+  })
   function show(entry: ReviewDocument, button?: HTMLButtonElement) {
+    current = entry
     active?.setAttribute('aria-pressed', 'false')
     active = button
     active?.setAttribute('aria-pressed', 'true')
@@ -149,7 +165,12 @@ export async function reviewChanges(
       })
       const button = el('button', { type: 'button', text: entry.name, attrs: { title: entry.path, 'aria-pressed': 'false' } })
       button.addEventListener('click', () => show(entry, button))
-      list.append(el('div', { className: 'app-review-file' }, check, button))
+      const row = el('div', { className: 'app-review-file' }, check, button)
+      if (!pages) bindContextMenu(row, '审阅文件操作', () => [
+        buttonCommand('查看差异', button), { label: check.checked ? '取消选择此文件' : '选择此文件', run: () => check.click() },
+        copyCommand('复制文件路径', entry.path, row),
+      ], button)
+      list.append(row)
       if (!active) show(entry, button)
     }
     content.append(list)

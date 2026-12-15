@@ -12,8 +12,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 
 const [exe, kind = 'full'] = process.argv.slice(2)
-if (!exe || !['full', 'measure', 'titlebar', 'opencode', 'windows', 'writing-live', 'finder-open', 'vault'].includes(kind)) {
-  throw new Error('用法：node scripts/native-qa.mjs <QA 程序> [full|measure|titlebar|opencode|windows|writing-live|finder-open|vault]')
+if (!exe || !['full', 'measure', 'startup', 'titlebar', 'opencode', 'windows', 'clipboard', 'writing-live', 'finder-open', 'vault'].includes(kind)) {
+  throw new Error('用法：node scripts/native-qa.mjs <QA 程序> [full|measure|startup|titlebar|opencode|windows|clipboard|writing-live|finder-open|vault]')
 }
 const folder = mkdtempSync(join(tmpdir(), 'inkletter-native-'))
 const finderBundle = process.platform === 'darwin' ? process.env.INKLETTER_QA_FINDER_BUNDLE : undefined
@@ -80,7 +80,8 @@ let child
 let launchFailure
 function boot(phase, details = {}) {
   writeFileSync(report, JSON.stringify({ ...setup, ...details, phase, epoch: Date.now() }))
-  child = spawn(resolve(exe), [], { env: { ...process.env, INKLETTER_QA_CASE: folder,
+  child = spawn(resolve(exe), phase === 'startup' ? [guide] : [], { env: { ...process.env, INKLETTER_QA_CASE: folder,
+    ...(phase === 'startup' ? { INKLETTER_QA_STARTUP: '1' } : {}),
     ...(phase === 'windows' ? { INKLETTER_QA_NATIVE_PANELS: '1' } : {}),
   }, stdio: ['ignore', 'pipe', 'pipe'] })
   child.once('error', error => { launchFailure = error })
@@ -247,7 +248,13 @@ try {
     const rssStartupKiB = rss()
     const metrics = await result('measurement')
     console.log(JSON.stringify({ ...ready, ...metrics, rssStartupKiB, rssAfter10MbKiB: rss() }, null, 2))
-  } else if (kind === 'titlebar') {
+  } else if (kind === 'startup') {
+    boot(kind)
+    const startup = await result('startup')
+    const early = join(folder, 'startup-input.json')
+    assert.equal(readFileSync(guide, 'utf8'), '\uFEFF' + guideText)
+    console.log({ ...startup, ...(existsSync(early) ? JSON.parse(readFileSync(early, 'utf8')) : {}) })
+  } else if (kind === 'titlebar' || kind === 'clipboard') {
     boot(kind)
     console.log(JSON.stringify(await result(kind), null, 2))
   } else if (kind === 'finder-open') {

@@ -115,7 +115,15 @@
   touch-action: manipulation;
 }
 .yy-mobile .live-link-action-preview a:active { background: var(--yy-accent-soft-pressed); }
+.yy-mobile .yy-document-tab button { min-height: 44px; }
+.yy-mobile .yy-document-tab-close { flex-basis: 40px; }
+/* 长按过程中操作页会出现在手指下方，避免 WebView 继续选中菜单文字并盖住操作。 */
+.yy-mobile .yy-mobile-row,
+.yy-mobile .yy-tool-page-header,
+.yy-mobile .yy-document-tab-open,
+.yy-mobile #write :is(img, a[href]),
 .yy-mobile .live-table-preview :is(td, th):not(:has(.live-cell-editor)) {
+  -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
 }

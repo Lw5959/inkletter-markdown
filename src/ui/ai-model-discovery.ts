@@ -1,4 +1,5 @@
 import type { AiDiscoveredModel, AiModelDiscovery, ShellActions } from '../contracts'
+import { bindContextMenu, copyCommand } from './context-menu'
 import { el } from './helpers'
 import { icons } from './icons'
 
@@ -46,7 +47,12 @@ export function modelDiscovery(
       })
       const label = el('span', { text: metadata.displayName || id })
       if (metadata.displayName && metadata.displayName !== id) label.append(el('small', { text: id }))
-      return el('label', { className: 'yy-ai-discovered-model' }, check, label)
+      const row = el('label', { className: 'yy-ai-discovered-model' }, check, label)
+      bindContextMenu(row, '可用模型操作', () => [
+        { label: check.checked ? '取消选择此模型' : '选择此模型', run: () => check.click() },
+        copyCommand('复制模型 ID', id, row),
+      ], check)
+      return row
     }))
     add.disabled = !selected.size
   }

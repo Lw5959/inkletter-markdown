@@ -133,6 +133,7 @@ export class ModalManager {
     workspaceRoot: string | null
     activePath: string | null
     onSelect: (file: FlatFileEntry) => void
+    onCopyImage: (path: string) => void
     onOpenFolder: () => void
     onReveal: (path: string) => void
   }) {
@@ -182,7 +183,9 @@ export class ModalManager {
       const item = itemButton(target)
       const file = item && byPath.get(item.dataset.path ?? '')
       return item && file ? [
-        buttonCommand(file.kind === 'image' ? '预览图片' : '打开文件', item), copyCommand('复制路径', file.path, item),
+        buttonCommand(file.kind === 'image' ? '预览图片' : '打开文件', item),
+        ...(file.kind === 'image' ? [{ label: '复制图片', icon: icons.copy, run: () => params.onCopyImage(file.path) }] : []),
+        copyCommand('复制路径', file.path, item),
         { label: '在文件管理器中显示', icon: icons.folderOpen, run: () => params.onReveal(file.path) },
       ] : []
     }, target => itemButton(target) ?? input, { target: input, selected: () => list.querySelector('.yy-quickopen-item.is-active') })

@@ -1,6 +1,7 @@
 import type { Editor, ShellAction, TableContext } from '../contracts'
 import { bindContextMenu, copyCommand, type ContextItem } from './context-menu'
 import { icons } from './icons'
+import { bindImageCopy, copyImage } from './image-clipboard'
 import { TABLE_COMMANDS, type ShortcutRegistry } from './shortcuts'
 
 export function bindEditorMenu(paper: HTMLElement, options: {
@@ -13,6 +14,7 @@ export function bindEditorMenu(paper: HTMLElement, options: {
   addToAi: () => void
   notify: (message: string) => void
 }) {
+  const copySelectedImage = bindImageCopy(paper, options.editor, options.notify)
   function tableItems(table: TableContext) {
     return TABLE_COMMANDS.map(command => {
       if (!command) return null
@@ -46,7 +48,10 @@ export function bindEditorMenu(paper: HTMLElement, options: {
     const cell = target.closest<HTMLElement>('.live-table-preview :is(td, th)')
     if (cell && !readonly) items.push({ label: '编辑单元格', icon: icons.edit, run: () => cell.click() })
     if (tableMenu) items.push(tableMenu)
-    if (image) items.push({ label: '预览图片', icon: icons.image, run: () => options.preview(image.name, image.src) })
+    if (image) items.push(
+      { label: '复制图片', icon: icons.copy, run: () => copyImage(image.src, options.notify) },
+      { label: '预览图片', icon: icons.image, run: () => options.preview(image.name, image.src) },
+    )
     if (link) items.push({ label: '打开链接', run: link.open }, copyCommand('复制链接地址', link.url, paper, options.notify))
     if (media) items.push({ label: media.image ? '选中图片原文' : '选中链接原文', icon: icons.edit, run: media.select })
     if (items.length) items.push(null)
@@ -57,10 +62,10 @@ export function bindEditorMenu(paper: HTMLElement, options: {
         { label: '剪切', disabled: !selected, run: run({ type: 'cut' }) },
       )
     }
-    items.push(
-      { label: '复制', icon: icons.copy, disabled: !selected, run: run({ type: 'copy-markdown' }) },
-      { label: '复制为 HTML', disabled: !selected, run: run({ type: 'copy-html' }) },
-    )
+    if (!image) items.push({ label: '复制', icon: icons.copy, disabled: !selected, run: () => {
+      if (!copySelectedImage()) run({ type: 'copy-markdown' })()
+    } })
+    items.push({ label: '复制为 HTML', disabled: !selected, run: run({ type: 'copy-html' }) })
     if (!readonly) items.push(
       { label: '粘贴', run: run({ type: 'paste' }) },
       { label: '粘贴为纯文本', run: run({ type: 'paste-plain' }) },

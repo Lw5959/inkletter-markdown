@@ -3,6 +3,7 @@ export type EditorMode = 'live' | 'source'
 export type Selection = { anchor: number; head: number }
 export type DocumentPosition = Selection & { scroll: number }
 export type DocumentTabView = { id: number; title: string; path?: string | null; dirty: boolean }
+export type DocumentTabOperation = 'select' | 'close' | 'close-others' | 'save' | 'detach'
 export type OutlineEntry = { level: number; title: string; from: number; id?: string }
 export type Presentation = { focus: boolean; typewriter: boolean; spellcheck: boolean; readonly?: boolean }
 export type EditorFormat = 'bold' | 'italic' | 'strike' | 'underline' | 'highlight' | 'subscript' | 'superscript' | 'inline-code' | 'link' | 'image'
@@ -36,11 +37,17 @@ export type EditorContext = {
   link?: { url: string; open(): void }
   image?: { src: string; name: string }
 }
+export type EditorHistory = {
+  base: string
+  depth: number
+  steps: { selection: Selection; from: number; to: number; insert: string }[]
+}
 export interface Editor {
-  setMarkdown(markdown: string): void
+  setMarkdown(markdown: string, history?: EditorHistory): void
   getMarkdown(): string
   getSelection(): Selection
-  captureBuffer(): () => void
+  selectedImage(): Promise<string> | undefined
+  captureBuffer(): { restore(): void; exportHistory(): EditorHistory | undefined }
   getPosition(): DocumentPosition
   restorePosition(position: DocumentPosition): void
   contextAt(target: Element, point?: { x: number; y: number }): EditorContext | null
@@ -153,8 +160,9 @@ export type ShellAction =
   | { type: 'about' }
   | { type: 'open-path'; path: string; line?: number }
   | { type: 'open-recent'; path: string }
+  | { type: 'forget-recent' | 'reveal-file'; path: string }
   | { type: 'new-window' }
-  | { type: 'document-tab'; operation: 'select' | 'close'; id: number }
+  | { type: 'document-tab'; operation: DocumentTabOperation; id: number }
   | { type: 'restore-session'; enabled: boolean }
   | { type: 'document-history' }
   | { type: 'mode'; mode: EditorMode }

@@ -2471,6 +2471,18 @@ html[data-inkletter-titlebar] .yy-shell[data-mac-titlebar="true"] .yy-topbar {
 .yy-document-tab { display: flex; flex: 0 0 auto; align-items: center; max-width: 220px; }
 .yy-document-tab button { color: inherit; border: 0; background: transparent; cursor: pointer; min-height: 30px; }
 .yy-document-tab-open { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 2px 8px; }
+.yy-document-tab-open.is-dragging { cursor: grabbing; opacity: .6; }
+.yy-tab-drag-hint {
+  position: fixed;
+  z-index: 20;
+  pointer-events: none;
+  padding: 6px 10px;
+  border: 1px solid var(--yy-border-strong);
+  border-radius: var(--yy-radius-sm);
+  background: var(--yy-chrome-elevated);
+  box-shadow: var(--yy-shadow-sm);
+  white-space: nowrap;
+}
 .yy-document-tab-open[aria-pressed="true"] { font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
 .yy-document-tab-close { display: grid; flex: 0 0 30px; place-items: center; padding: 3px; }
 .yy-document-tab-close svg { width: 13px; height: 13px; }

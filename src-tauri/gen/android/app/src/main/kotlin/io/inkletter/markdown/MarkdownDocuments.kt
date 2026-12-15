@@ -1,6 +1,8 @@
 package io.inkletter.markdown
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -15,6 +17,7 @@ import android.print.PrintManager
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.util.Base64
 import android.webkit.MimeTypeMap
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -41,6 +44,9 @@ class WorkspaceArgs { lateinit var uri: String }
 
 @InvokeArg
 class PrintArgs { lateinit var name: String; lateinit var html: String }
+
+@InvokeArg
+class ClipboardImageArgs { lateinit var data: String }
 
 @InvokeArg
 class DescriptorArgs { lateinit var uri: String; var write: Boolean = false }
@@ -311,6 +317,37 @@ class MarkdownDocuments(private val activity: Activity) : Plugin(activity) {
                 invoke.resolve()
             } catch (error: IllegalArgumentException) {
                 invoke.reject("无法应用系统栏配色", error)
+            }
+        }
+    }
+
+    @Command
+    fun copyImage(invoke: Invoke) {
+        val data = invoke.parseArgs(ClipboardImageArgs::class.java).data
+        fileWorker.execute {
+            try {
+                // Android WebView 的 IPC 只传 JSON。剪贴板用 FileProvider 共享图片字节，不放文本。
+                val extension = when (data.substringBefore(',').lowercase()) {
+                    "data:image/png;base64" -> "png"
+                    "data:image/jpeg;base64", "data:image/jpg;base64" -> "jpg"
+                    "data:image/webp;base64" -> "webp"
+                    "data:image/gif;base64" -> "gif"
+                    else -> throw IllegalArgumentException("不支持的图片格式")
+                }
+                val bytes = Base64.decode(data.substringAfter(','), Base64.DEFAULT)
+                val directory = File(activity.cacheDir, "clipboard-images")
+                directory.mkdirs()
+                // 每次使用独立 URI，避免之前拿到读取权限的应用读到后续复制的图片。
+                val file = File.createTempFile("image-", ".$extension", directory)
+                file.writeBytes(bytes)
+                val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
+                val clip = ClipData.newUri(activity.contentResolver, "图片", uri)
+                val clipboard = activity.getSystemService(ClipboardManager::class.java) ?: error("系统剪贴板不可用")
+                clipboard.setPrimaryClip(clip)
+                directory.listFiles()?.filter { it != file }?.forEach { it.delete() }
+                invoke.resolve()
+            } catch (error: Exception) {
+                invoke.reject("无法复制图片，请检查可用存储空间", error)
             }
         }
     }

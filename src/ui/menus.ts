@@ -10,7 +10,7 @@ import type {
   DocumentWidth,
 } from '../contracts'
 import { el } from './helpers'
-import type { ContextItem } from './context-menu'
+import { bindContextMenu, copyCommand, type ContextItem } from './context-menu'
 import { icons } from './icons'
 import { detectMac, type ShortcutCommandId, type ShortcutRegistry } from './shortcuts'
 
@@ -171,6 +171,19 @@ export class MenuBar {
     })
     // 子菜单独立于可滚动的一级菜单，避免滚动容器裁切展开的内容。
     this.element.append(this.dropdown, this.submenu)
+    bindContextMenu(this.element, '最近文档操作', target => {
+      const item = target.closest<HTMLButtonElement>('.yy-menu-item')
+      if (!item?.querySelector('.yy-menu-file')) return []
+      // 先让右键菜单读取当前行的屏幕位置，再收起文件菜单，避免两套菜单争抢焦点。
+      const path = item.title
+      queueMicrotask(() => this.close(false))
+      return [
+        { label: '打开文件', icon: icons.file, run: () => this.ctx.dispatch({ type: 'open-recent', path }) },
+        copyCommand('复制文件路径', path, this.element),
+        { label: '在文件管理器中显示', icon: icons.folder, run: () => this.ctx.dispatch({ type: 'reveal-file', path }) }, null,
+        { label: '移出最近打开记录', run: () => this.ctx.dispatch({ type: 'forget-recent', path }) },
+      ]
+    }, this.triggers.get('file'))
     for (const panel of [this.dropdown, this.submenu]) {
       panel.addEventListener('keydown', event => this.navigatePanel(event, panel))
       panel.addEventListener('pointerenter', () => this.cancelSubmenuClose())

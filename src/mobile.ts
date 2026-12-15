@@ -16,6 +16,7 @@ import { cancelDialog } from './ui/dialog-dismiss'
 import { FindBar } from './ui/find-bar'
 import { copyTextToClipboard, el } from './ui/helpers'
 import { icons } from './ui/icons'
+import { bindImageCopy, copyImage } from './ui/image-clipboard'
 import { createImagePreview } from './ui/image-preview'
 import { createPages } from './ui/pages'
 import { TABLE_COMMANDS } from './ui/shortcuts'
@@ -170,7 +171,8 @@ const pages = createPages(documentArea, undefined, (current, direction) => {
 document.body.classList.add('yy-android')
 document.querySelector('#app')!.replaceChildren(el('div', { className: 'yy-shell yy-mobile' }, documentArea, pages.element))
 installMobileViewport(paper)
-bindTableLongPress()
+bindImageCopy(paper, () => editor, refresh)
+bindLongPress()
 
 function screenHeader(heading: HTMLElement, status: HTMLElement, controls: HTMLButtonElement[]) {
   return el('header', { className: 'yy-mobile-header yy-chrome' },
@@ -312,7 +314,7 @@ function currentDraft(): Draft | null {
 function captureTab() {
   if (!hasDocument) return
   inactiveTabs.set(activeTab, { origin, saved, draft: currentDraft(), position: editor.getPosition(), mode,
-    readonly: !!presentation.readonly, restore: editor.captureBuffer() })
+    readonly: !!presentation.readonly, restore: editor.captureBuffer().restore })
 }
 
 function displayTab(id: number, keepCurrent = true) {
@@ -345,12 +347,19 @@ async function switchTab(id: number) {
 }
 
 async function closeTab(id: number) {
+  if (id !== activeTab && !inactiveTabs.get(id)?.draft) {
+    inactiveTabs.delete(id)
+    refresh()
+    await checkpoint()
+    return true
+  }
   if (id !== activeTab) displayTab(id)
-  if (id !== activeTab || !await canLeave()) return
+  if (id !== activeTab || !await canLeave()) return false
   const next = [...inactiveTabs.keys()].sort((a, b) => a - b).at(-1)
   if (next !== undefined) displayTab(next, false)
   else showDocument(null, undefined, false)
   await checkpoint()
+  return true
 }
 
 function checkpoint() {
@@ -747,33 +756,78 @@ function showTableActions(target: Element) {
   return true
 }
 
-function bindTableLongPress() {
+function showTabActions(id: number) {
+  const run = (action: () => Promise<unknown>) => () => { pages.back(); operate(action) }
+  showListPage('标签页操作', [
+    { label: '切换到此文档', icon: icons.file, disabled: id === activeTab, action: run(() => switchTab(id)) },
+    { label: '保存文档', icon: icons.save, action: run(async () => { displayTab(id); await writeDocument(false) }) },
+    { label: '另存副本', icon: icons.copy, action: run(async () => { displayTab(id); await writeDocument(true) }) },
+    { label: '关闭标签页', icon: icons.close, action: run(() => closeTab(id)) },
+    { label: '关闭其他标签页', action: run(async () => {
+      displayTab(id)
+      for (const other of [...inactiveTabs.keys()]) {
+        if (!await closeTab(other)) break
+      }
+    }) },
+  ])
+}
+
+function showTargetActions(target: Element) {
+  if (busy || pages.active || document.querySelector('dialog[open]')) return false
+  if (target instanceof HTMLButtonElement && target.dataset.tabId) {
+    showTabActions(Number(target.dataset.tabId))
+    return true
+  }
+  if (target.matches('td, th')) return showTableActions(target)
+  const context = editor.contextAt(target)
+  if (!context) return false
+  const { image, link, media } = context
+  const rows: PageRow[] = []
+  if (image) rows.push(
+    { label: '复制图片', icon: icons.copy, action: () => { pages.back(); void copyImage(image.src, refresh) } },
+    { label: '预览图片', icon: icons.image, action: () => { pages.back(); previewImage(image.name, async () => image.src) } },
+  )
+  if (link) rows.push(
+    { label: '打开链接', action: () => { pages.back(); link.open() } },
+    { label: '复制链接地址', icon: icons.copy, action: () => {
+      pages.back()
+      void copyTextToClipboard(link.url).then(ok => refresh(ok ? '已复制链接地址' : '复制失败，请重试'))
+    } },
+  )
+  if (media) rows.push({ label: media.image ? '选中图片原文' : '选中链接原文', action: () => { pages.back(); media.select() } })
+  if (target.closest('.live-table-preview')) rows.push({ label: '表格操作', action: () => { pages.back(); showTableActions(target) } })
+  if (!rows.length) return false
+  showListPage(image ? '图片操作' : '链接操作', rows)
+  return true
+}
+
+function bindLongPress() {
   let gesture: { id: number; x: number; y: number; timer: number } | undefined
   let swallowClick = false
-  const previewCell = (target: EventTarget | null) => target instanceof Element &&
-    !target.closest('.live-cell-editor') ? target.closest('.live-table-preview :is(td, th)') : null
+  const actionTarget = (target: EventTarget | null) => target instanceof Element && !target.closest('.live-cell-editor')
+    ? target.closest('.yy-document-tab-open, #write img[src], #write a[href], .live-table-preview :is(td, th)') : null
   const cancel = () => { window.clearTimeout(gesture?.timer); gesture = undefined }
 
-  paper.addEventListener('pointerdown', event => {
+  editorScreen.addEventListener('pointerdown', event => {
     if (event.pointerType !== 'touch' || !event.isPrimary) { cancel(); return }
-    const cell = previewCell(event.target)
-    if (!cell) return
+    const target = actionTarget(event.target)
+    if (!target) return
     cancel()
-    const timer = window.setTimeout(() => { swallowClick = cell.isConnected && showTableActions(cell) }, 450)
+    const timer = window.setTimeout(() => { swallowClick = target.isConnected && showTargetActions(target) }, 450)
     gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, timer }
   })
-  paper.addEventListener('pointermove', event => {
+  editorScreen.addEventListener('pointermove', event => {
     // 滚动或拖动应取消长按。保持默认触控行为，让系统接管滚动。
     if (gesture?.id === event.pointerId && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 10) cancel()
   })
   for (const type of ['pointerup', 'pointercancel'] as const) {
     document.addEventListener(type, event => { if (gesture?.id === event.pointerId) cancel() }, true)
   }
-  paper.addEventListener('contextmenu', event => {
-    const cell = previewCell(event.target)
-    if (!cell) return
+  editorScreen.addEventListener('contextmenu', event => {
+    const target = actionTarget(event.target)
+    if (!target) return
     event.preventDefault()
-    if (!gesture) swallowClick = showTableActions(cell)
+    if (!gesture && !swallowClick) swallowClick = showTargetActions(target)
   })
   // 长按松手时浏览器可能补发 click。只拦截本次手势，下一次触碰照常执行。
   document.addEventListener('pointerdown', () => { swallowClick = false }, true)
@@ -905,9 +959,22 @@ async function openService(page: MobileServicePage) {
 }
 
 function previewWorkspaceImage(file: WorkspaceFile) {
-  const { frame, detail } = createImagePreview(file.name, () => invoke('android_image', { uri: file.uri }))
+  previewImage(file.name, () => invoke('android_image', { uri: file.uri }))
+}
+
+function previewImage(name: string, load: () => Promise<string>) {
+  const { frame, detail, image } = createImagePreview(name, load)
+  const copy = launchButton('复制图片', icons.copy, () => {
+    void copyImage(image.currentSrc || image.src, message => { detail.textContent = message })
+  })
+  copy.disabled = true
+  image.addEventListener('load', () => { copy.disabled = false })
+  image.addEventListener('contextmenu', event => {
+    event.preventDefault()
+    showListPage('图片操作', [{ label: '复制图片', icon: icons.copy, action: () => { pages.back(); copy.click() } }])
+  })
   pages.push('图片预览', el('div', { className: 'yy-mobile-brief-page yy-mobile-image-preview' },
-    el('strong', { text: file.name }), frame, detail))
+    el('strong', { text: name }), frame, detail, copy))
 }
 
 async function showWorkspace(reselect = false) {

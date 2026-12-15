@@ -15,6 +15,7 @@ import { bindContextMenu, buttonCommand, copyCommand, selectedText, type Context
 import type { DialogPresenter } from './dialogs'
 import { copyTextToClipboard, el, groupDiffParts } from './helpers'
 import { icons } from './icons'
+import { copyImage } from './image-clipboard'
 
 const scopes: Record<AiScope, string> = {
   selection: '当前选区',
@@ -27,6 +28,7 @@ interface AiPanelOptions {
   dispatch: ShellActions['dispatch']
   listAiModels?: ShellActions['listAiModels']
   modals: DialogPresenter
+  onNotify?: (message: string) => void
   onSuggestionFocus?: () => void
 }
 
@@ -178,6 +180,11 @@ export class AiPanel {
     this.contextSummary.append(el('span', { className: 'yy-ai-context-arrow yy-icon', html: icons.chevronRight }), this.contextLabel)
     this.contextDetails.append(this.contextSummary, this.contextPreview)
     this.contextHost.append(this.contextDetails, clearContext)
+    bindContextMenu(this.contextHost, '上下文操作', () => this.view.context ? [
+      { label: this.contextDetails.open ? '收起预览' : '查看上下文', run: () => this.contextSummary.click() },
+      copyCommand('复制上下文', this.view.context.text, this.contextHost, this.options.onNotify),
+      buttonCommand('移除上下文', clearContext),
+    ] : [], this.contextSummary)
     this.element.append(header, this.modelControls, this.conversation, this.approval, this.buildComposer())
     this.setView(this.view)
   }
@@ -333,10 +340,17 @@ export class AiPanel {
           : image ? el('img', { className: 'yy-ai-attachment-image', attrs: { src: `data:${file.mediaType};base64,${file.data}`, alt: file.name } })
             : null
         const details = preview ? el('details', {}, summary, preview) : null
+        if (details && icon instanceof HTMLImageElement && document.body.classList.contains('yy-android')) {
+          const copy = el('button', { className: 'yy-btn yy-btn-sm', type: 'button', text: '复制图片' })
+          copy.onclick = () => void copyImage(icon.src, this.options.onNotify)
+          details.append(copy)
+        }
         const item = el('div', { className: 'yy-ai-attachment' },
           details ?? el('span', { className: 'yy-ai-attachment-name', title: file.name }, icon, el('span', { text: file.name })), remove)
         bindContextMenu(item, `${file.name} 的操作`, () => [
           ...(details ? [{ label: details.open ? '收起预览' : '查看附件', run: () => { details.open = !details.open } }] : []),
+          ...(icon instanceof HTMLImageElement ? [{ label: '复制图片', icon: icons.copy, run: () => copyImage(icon.src, this.options.onNotify) }] : []),
+          ...(file.kind === 'text' ? [copyCommand('复制附件文本', file.text, item, this.options.onNotify)] : []),
           buttonCommand('移除附件', remove),
         ], details ? summary : remove)
         return item
@@ -464,6 +478,8 @@ export class AiPanel {
       const urlLink = target.closest<HTMLAnchorElement>('a[href]')
       const text = selectedText(item)
       const commands: ContextItem[] = []
+      const code = target.closest('pre')?.textContent
+      if (code) commands.push(copyCommand('复制代码', code, item, this.options.onNotify))
       if (urlLink) commands.push(
         { label: '打开链接', run: () => urlLink.click() },
         copyCommand('复制链接地址', urlLink.getAttribute('href')!, item), null,

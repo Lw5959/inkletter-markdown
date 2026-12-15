@@ -4,12 +4,13 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex, OnceLock},
 };
 use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, Monitor, PhysicalPosition, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 pub const OPEN_EVENT: &str = "inkletter:document-open";
@@ -20,26 +21,44 @@ const PANEL_CLOSED_EVENT: &str = "inkletter:panel-closed";
 pub struct OpenRequest {
     path: PathBuf,
     line: Option<usize>,
+    anchor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     file: Option<crate::files::FileSnapshot>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum WindowRequest {
+    File(OpenRequest),
+    Tab { tab: serde_json::Value },
 }
 
 struct PendingOpen {
     path: PathBuf,
     line: Option<usize>,
-    preload: Option<tauri::async_runtime::JoinHandle<Result<crate::files::FileSnapshot, String>>>,
+    anchor: Option<String>,
+    snapshot: Arc<OnceLock<crate::files::FileSnapshot>>,
+    preload: Option<tauri::async_runtime::JoinHandle<()>>,
 }
 
 impl PendingOpen {
     fn new(path: PathBuf, line: Option<usize>, preload: bool) -> Self {
+        let snapshot = Arc::new(OnceLock::new());
         let task = preload.then(|| {
             let source = path.clone();
-            // 在 WebView 初始化期间并行预读文档字节与校验和，减少冷启动二次 IPC 往返。
-            tauri::async_runtime::spawn_blocking(move || crate::files::read(&source))
+            let result = snapshot.clone();
+            // 原生首屏和正式编辑器必须使用同一次预读，不能把早期编辑套到另一个磁盘版本上。
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Ok(file) = crate::files::read(&source) {
+                    let _ = result.set(file);
+                }
+            })
         });
         Self {
             path,
             line,
+            anchor: None,
+            snapshot,
             preload: task,
         }
     }
@@ -51,14 +70,14 @@ impl PendingOpen {
     }
 
     async fn finish(self) -> OpenRequest {
-        let file = match self.preload {
-            Some(handle) => handle.await.ok().and_then(Result::ok),
-            None => None,
-        };
+        if let Some(handle) = self.preload {
+            let _ = handle.await;
+        }
         OpenRequest {
             path: self.path,
             line: self.line,
-            file,
+            anchor: self.anchor,
+            file: Arc::unwrap_or_clone(self.snapshot).into_inner(),
         }
     }
 }
@@ -68,10 +87,43 @@ struct Document {
     path: Option<PathBuf>,
     tabs: Vec<PathBuf>,
     pending: Option<PendingOpen>,
+    tab: Option<serde_json::Value>,
+    receipt: Option<oneshot::Sender<Result<(), String>>>,
     dirty: bool,
     ready: bool,
     shown: bool,
     painted: bool,
+}
+
+impl Document {
+    #[cfg(target_os = "macos")]
+    fn startup_content(&self) -> crate::titlebar::StartupContent {
+        use crate::titlebar::StartupContent;
+        if let Some(tab) = &self.tab {
+            let text = tab["draft"]["text"].as_str().or_else(|| tab["file"]["text"].as_str());
+            return StartupContent::Transfer(text.unwrap_or_default().to_owned());
+        }
+        // 尚未确认恢复的草稿不能被空白首屏覆盖。
+        if self.ready || self.dirty {
+            return StartupContent::Waiting;
+        }
+        match &self.pending {
+            Some(request) => request.snapshot.get().cloned()
+                .map(StartupContent::File).unwrap_or(StartupContent::Waiting),
+            None => StartupContent::New,
+        }
+    }
+
+    fn select(&mut self, path: PathBuf, line: Option<usize>, anchor: Option<String>) {
+        if self.path.as_ref() == Some(&path) && line.is_none() && anchor.is_none() {
+            return;
+        }
+        let mut request = PendingOpen::new(path, line, false);
+        request.anchor = anchor;
+        if let Some(previous) = self.pending.replace(request) {
+            previous.abort();
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -194,7 +246,19 @@ fn create_editor(
         .cloned()
         .ok_or("缺少文档窗口配置")?;
     config.label = label.into();
-    // 新建文档窗口先保持隐藏，正常快速启动由首帧就绪直接展示；慢启动时由兜底定时器切到原生加载层。
+    if document.tab.is_some()
+        && let Ok(point) = app.cursor_position()
+        && let Ok(Some(monitor)) = app.monitor_from_point(point.x, point.y)
+    {
+        // 拖到另一块屏幕时，新窗口的标题栏应留在松手所在屏幕的工作区内。
+        let scale = monitor.scale_factor();
+        let cursor = point.to_logical::<f64>(scale);
+        let origin = monitor.work_area().position.to_logical::<f64>(scale);
+        let size = monitor.work_area().size.to_logical::<f64>(scale);
+        config.x = Some((cursor.x - 100.).clamp(origin.x, origin.x + (size.width - config.width).max(0.)));
+        config.y = Some((cursor.y - 20.).clamp(origin.y, origin.y + (size.height - config.height).max(0.)));
+    }
+    // 正常启动只展示编辑器首帧；WebKit 尚未响应时先交给系统文本视图。
     config.visible = false;
     {
         let windows = app.state::<Windows>();
@@ -319,25 +383,25 @@ fn create_editor(
             #[cfg(not(target_os = "macos"))]
             let delay = std::time::Duration::from_millis(1200);
             tokio::time::sleep(delay).await;
-            let should_show = {
-                let windows = fallback_app.state::<Windows>();
-                let Ok(mut registry) = windows.0.lock() else {
-                    return;
-                };
-                match registry.documents.get_mut(&fallback_label) {
-                    Some(doc) if !doc.painted && !doc.shown => {
-                        doc.shown = true;
-                        true
-                    }
-                    _ => false,
-                }
-            };
-            if should_show {
+            // 在主线程再判断，避免首帧已经移除加载层后，延迟任务又盖住编辑器。
+            let _ = fallback_app.run_on_main_thread(move || {
+                let windows = fallback_window.state::<Windows>();
+                let Ok(mut registry) = windows.0.lock() else { return };
+                let Some(doc) = registry.documents.get_mut(&fallback_label) else { return };
+                if doc.painted || doc.shown { return }
+                doc.shown = true;
                 #[cfg(target_os = "macos")]
-                crate::titlebar::show_loading_overlay(&fallback_window, dark);
+                let source = doc.startup_content();
+                drop(registry);
+                #[cfg(target_os = "macos")]
+                crate::titlebar::show_loading_overlay(&fallback_window, dark, source);
                 let _ = fallback_window.show();
                 let _ = fallback_window.set_focus();
-            }
+                #[cfg(all(feature = "qa", target_os = "macos"))]
+                if std::env::var_os("INKLETTER_QA_STARTUP").is_some() {
+                    tauri::async_runtime::spawn(crate::qa::startup_input(fallback_window));
+                }
+            });
         });
     }
     #[cfg(target_os = "linux")]
@@ -468,20 +532,14 @@ fn open_path(
             .iter_mut()
             .find(|(_, doc)| doc.path.as_ref() == Some(&path) || doc.tabs.contains(&path))
         {
-            if line.is_some() || document.path.as_ref() != Some(&path) {
-                let preload =
-                    !document.tabs.contains(&path) && document.path.as_ref() != Some(&path);
-                if let Some(previous) = document
-                    .pending
-                    .replace(PendingOpen::new(path, line, preload))
-                {
-                    previous.abort();
-                }
-            }
+            document.select(path, line, None);
             (label.clone(), false, false, document.shown)
         } else {
-            let available =
-                |doc: &Document| doc.path.is_none() && !doc.dirty && doc.pending.is_none();
+            // 原生首屏可能已经在输入新文档，不能让后来到达的 Finder 打开事件覆盖它。
+            let available = |doc: &Document| {
+                doc.path.is_none() && !doc.dirty && doc.pending.is_none() && doc.receipt.is_none()
+                    && (!cfg!(target_os = "macos") || !doc.shown || doc.painted)
+            };
             let label = reuse
                 .filter(|label| registry.documents.get(*label).is_some_and(available))
                 .or_else(|| {
@@ -509,18 +567,65 @@ fn open_path(
         if update_title {
             let _ = window.set_title(&title);
         }
-        if already_shown {
-            let _ = window.unminimize();
-            window.show().map_err(err)?;
-            window.set_focus().map_err(err)?;
-        }
-        let _ = window.emit_to(&label, OPEN_EVENT, ());
+        notify_open(&window, already_shown)?;
     }
     Ok(())
 }
 
+fn notify_open(window: &WebviewWindow, shown: bool) -> Result<(), String> {
+    if shown {
+        let _ = window.unminimize();
+        window.show().map_err(err)?;
+        window.set_focus().map_err(err)?;
+    }
+    window.emit_to(window.label(), OPEN_EVENT, ()).map_err(err)
+}
+
+#[tauri::command]
+pub async fn document_in_other_window(
+    window: WebviewWindow,
+    path: PathBuf,
+    focus: bool,
+    line: Option<usize>,
+    anchor: Option<String>,
+) -> Result<bool, String> {
+    // 移窗后，文件树、最近打开和文内链接仍须指向持有缓冲区的窗口。
+    // 改名和删除目录则要检查其下的全部打开文件，不切换焦点。
+    let path = canonical(&path).map_err(err)?;
+    let (label, shown) = {
+        let windows = window.state::<Windows>();
+        let mut registry = windows.0.lock().map_err(err)?;
+        let Some((label, document)) = registry.documents.iter_mut().find(|(label, doc)| {
+            label.as_str() != window.label() && doc.path.iter().chain(&doc.tabs).any(|entry| {
+                if focus { entry == &path } else { entry.starts_with(&path) }
+            })
+        }) else {
+            return Ok(false);
+        };
+        if !focus {
+            return Ok(true);
+        }
+        document.select(path, line, anchor);
+        (label.clone(), document.shown)
+    };
+    let Some(owner) = window.get_webview_window(&label) else {
+        return Ok(false);
+    };
+    notify_open(&owner, shown)?;
+    Ok(true)
+}
+
 pub fn on_window_event(label: &str, app: &AppHandle, event: &WindowEvent) {
     let windows = app.state::<Windows>();
+    #[cfg(target_os = "macos")]
+    if let WindowEvent::CloseRequested { api, .. } = event
+        && let Some(draft) = crate::titlebar::startup_draft(label)
+        && let Err(error) = app.state::<crate::store::Store>().write(&recovery_file(label), &draft)
+    {
+        api.prevent_close();
+        eprintln!("启动草稿写入失败：{error}");
+        if let Ok(mut registry) = windows.0.lock() { registry.closing_for_quit = None; }
+    }
     let (owner, children, continue_quit) = {
         let Ok(mut registry) = windows.0.lock() else {
             return;
@@ -750,10 +855,10 @@ pub async fn document_windows_open(
 }
 
 #[tauri::command]
-pub fn document_window_ready(
+pub async fn document_window_ready(
     window: WebviewWindow,
     windows: tauri::State<'_, Windows>,
-) -> Result<(), String> {
+) -> Result<Option<crate::files::Recovery>, String> {
     let need_show = {
         let mut registry = windows.0.lock().map_err(err)?;
         if let Some(document) = registry.documents.get_mut(window.label()) {
@@ -765,25 +870,62 @@ pub fn document_window_ready(
             true
         }
     };
-    #[cfg(target_os = "macos")]
-    crate::titlebar::hide_loading_overlay(&window);
     if need_show {
         window.show().map_err(err)?;
         window.set_focus().map_err(err)?;
     }
-    Ok(())
+    #[cfg(target_os = "macos")]
+    if !need_show {
+        return crate::titlebar::hide_loading_overlay(&window).await;
+    }
+    Ok(None)
 }
 
 #[tauri::command]
-pub async fn document_window_new(app: AppHandle) -> Result<(), String> {
-    create_editor(&app, &document_label(), Document::default()).map(|_| ())
+pub async fn document_window_new(app: AppHandle, tab: Option<serde_json::Value>) -> Result<(), String> {
+    let label = document_label();
+    let Some(tab) = tab else {
+        return create_editor(&app, &label, Document::default()).map(|_| ());
+    };
+    // 不能按路径重新打开：草稿可能尚无路径，且已有路径会被去重逻辑送回原窗口。
+    let (send, received) = oneshot::channel();
+    let document = Document {
+        path: tab["path"].as_str().map(PathBuf::from),
+        dirty: !tab["draft"].is_null(),
+        tab: Some(tab),
+        receipt: Some(send),
+        ..Default::default()
+    };
+    let window = create_editor(&app, &label, document)?;
+    // 新窗口关闭、加载失败或一直未启动时，原窗口必须保留标签和恢复草稿。
+    let result = match tokio::time::timeout(std::time::Duration::from_secs(15), received).await {
+        Ok(Ok(result)) => result,
+        _ => Err("新窗口未接收文档，已保留原标签页".into()),
+    };
+    if result.is_err() {
+        let _ = window.destroy();
+    }
+    result
+}
+
+#[tauri::command]
+pub fn document_tab_received(
+    window: WebviewWindow,
+    windows: tauri::State<'_, Windows>,
+    error: Option<String>,
+) -> Result<(), String> {
+    let mut registry = windows.0.lock().map_err(err)?;
+    let receipt = registry.documents.get_mut(window.label())
+        .and_then(|document| document.receipt.take())
+        .ok_or("标签页移动已取消")?;
+    receipt.send(error.map_or(Ok(()), Err)).map_err(|_| "标签页移动已取消".into())
 }
 
 #[tauri::command]
 pub async fn document_window_request(
     window: WebviewWindow,
     windows: tauri::State<'_, Windows>,
-) -> Result<Option<OpenRequest>, String> {
+) -> Result<Option<WindowRequest>, String> {
     let pending = {
         let mut registry = windows.0.lock().map_err(err)?;
         let document = registry
@@ -791,12 +933,15 @@ pub async fn document_window_request(
             .get_mut(window.label())
             .ok_or("缺少当前文档窗口")?;
         document.ready = true;
+        if let Some(tab) = document.tab.take() {
+            return Ok(Some(WindowRequest::Tab { tab }));
+        }
         document.pending.take()
     };
     let Some(pending) = pending else {
         return Ok(None);
     };
-    Ok(Some(pending.finish().await))
+    Ok(Some(WindowRequest::File(pending.finish().await)))
 }
 
 #[tauri::command]

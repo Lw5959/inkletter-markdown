@@ -85,7 +85,9 @@ export function createMobileServices(options: Options) {
     const label = page === 'ai' ? 'AI 写作助手' : page === 'mcp' ? 'MCP 连接与工具' : '插件管理'
     detail.hidden = true
     if (page === 'ai') {
-      ai ??= new AiPanel({ dispatch, listAiModels, modals: pages.present('push') })
+      ai ??= new AiPanel({ dispatch, listAiModels, modals: pages.present('push'),
+        onNotify: message => { detail.textContent = message; detail.hidden = false },
+      })
       body.replaceChildren(ai.element)
       pages.push(label, service, () => ai?.closePickers())
       ai.setView(writing.view)

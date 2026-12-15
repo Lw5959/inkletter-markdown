@@ -2,7 +2,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { dirname, join, resolve as resolvePath } from '@tauri-apps/api/path'
-import type { DocumentPosition, Editor, EditorMode, ExportFormat, ImageMode, MarketPlugin, OutlineEntry, PluginCatalog, PluginInfo, ShellAction, ShellState, Theme, TitlebarMaterial, TitlebarView, WorkspaceEntry } from './contracts'
+import type { DocumentPosition, Editor, EditorHistory, EditorMode, ExportFormat, ImageMode, MarketPlugin, OutlineEntry, PluginCatalog, PluginInfo, ShellAction, ShellState, Theme, TitlebarMaterial, TitlebarView, WorkspaceEntry } from './contracts'
 import { createEditor, renderMarkdown, warmRenderer } from './editor'
 import { mountShell } from './ui'
 import { copyTextToClipboard } from './ui/helpers'
@@ -59,9 +59,10 @@ let diskConflict: string | null | undefined
 let saving: Promise<boolean> | null = null
 let switching = false
 let opening = false
+let detaching = false
 let drainingWindowRequest: Promise<void> | undefined
 let pendingWindowRequest = false
-type WindowOpenRequest = { path: string; line?: number; file?: FileSnapshot }
+type WindowOpenRequest = { path: string; line?: number; anchor?: string; file?: FileSnapshot }
 let importingThemes = false
 let themeSelection = 0
 let loaded = false
@@ -88,8 +89,9 @@ const images = new Map<string, Promise<string>>()
 type DesktopTab = {
   path: string | null; title: string; file: FileSnapshot | null; recovery: Recovery | null
   draft: Recovery | null; position: DocumentPosition; mode: EditorMode; readonly: boolean
-  conflict: typeof diskConflict; moves: Set<string>; restore: () => void
+  conflict: typeof diskConflict; moves: Set<string>; buffer: ReturnType<Editor['captureBuffer']>
 }
+type DetachedTab = Omit<DesktopTab, 'moves' | 'buffer'> & { moves: string[]; history?: EditorHistory }
 const inactiveTabs = new Map<number, DesktopTab>()
 let activeTab = 1
 let nextTab = 1
@@ -286,7 +288,7 @@ function syncWindow() {
   return windowStateQueue.catch(error => update(reason(error)))
 }
 
-function setDocument(value: FileSnapshot | null, draft: Recovery | null = null, tab?: DesktopTab) {
+function setDocument(value: FileSnapshot | null, draft: Recovery | null = null, tab?: DesktopTab | DetachedTab) {
   switching = true
   window.clearTimeout(checkpointTimer)
   window.clearTimeout(autoSaveTimer)
@@ -299,7 +301,7 @@ function setDocument(value: FileSnapshot | null, draft: Recovery | null = null, 
   shell.setOutline([])
   recoveryBase = draft
   diskConflict = tab ? tab.conflict : draft?.path && (value?.version ?? null) !== draft.baseVersion ? value?.version ?? null : undefined
-  stagedImageMoves = tab?.moves ?? new Set()
+  stagedImageMoves = new Set(tab?.moves)
   state.path = tab ? tab.path : draft?.path ?? value?.path ?? null
   state.title = tab?.title ?? draft?.title ?? value?.name ?? '未命名.md'
   state.dirty = tab ? !!tab.draft : !!draft
@@ -308,8 +310,11 @@ function setDocument(value: FileSnapshot | null, draft: Recovery | null = null, 
   state.mode = tab?.mode ?? draft?.mode ?? state.mode
   images.clear()
   editor.setMode(state.mode)
-  if (tab) tab.restore()
-  else {
+  if (tab && 'buffer' in tab) tab.buffer.restore()
+  else if (tab) {
+    editor.setMarkdown(tab.draft?.text ?? value?.text ?? '', tab.history)
+    editor.restorePosition(tab.position)
+  } else {
     editor.setMarkdown(draft?.text ?? value?.text ?? '')
     if (draft) {
       const length = draft.text.length
@@ -325,35 +330,73 @@ function setDocument(value: FileSnapshot | null, draft: Recovery | null = null, 
   editor.focus()
 }
 
-function captureTab() {
-  if (!state.path && !state.dirty && !inactiveTabs.size) return
-  inactiveTabs.set(activeTab, {
+function currentTab(): DesktopTab {
+  return {
     path: state.path, title: state.title, file, recovery: recoveryBase, draft: currentDraft(), position: editor.getPosition(),
-    mode: state.mode, readonly: !!state.presentation.readonly, conflict: diskConflict, moves: stagedImageMoves, restore: editor.captureBuffer(),
-  })
+    mode: state.mode, readonly: !!state.presentation.readonly, conflict: diskConflict, moves: stagedImageMoves, buffer: editor.captureBuffer(),
+  }
+}
+
+function captureTab() {
+  if (state.path || state.dirty || inactiveTabs.size) inactiveTabs.set(activeTab, currentTab())
 }
 
 async function activateTab(id: number, keepCurrent = true) {
   if (saving) await saving.catch(() => false)
   const tab = inactiveTabs.get(id)
   if (!tab) return
-  inactiveTabs.delete(id)
   if (keepCurrent) captureTab()
+  inactiveTabs.delete(id)
   activeTab = id
   setDocument(tab.file, tab.recovery, tab)
   scheduleAutosave()
   await checkpoint()
 }
 
-async function closeTab(id: number) {
-  if (id !== activeTab) await activateTab(id)
-  if (id !== activeTab || !await canLeave()) return
+async function removeTab(id: number) {
+  if (id !== activeTab) {
+    inactiveTabs.delete(id)
+    update()
+    await syncWindow()
+    await checkpoint()
+    return
+  }
   const next = [...inactiveTabs.keys()].sort((a, b) => a - b).at(-1)
   if (next !== undefined) await activateTab(next, false)
   else {
     activeTab = ++nextTab
     setDocument(null)
     await checkpoint()
+  }
+}
+
+async function closeTab(id: number) {
+  if (inactiveTabs.get(id)?.draft) await activateTab(id)
+  if (id === activeTab && !await canLeave()) return false
+  await removeTab(id)
+  return true
+}
+
+async function detachTab(id: number) {
+  if (opening || confirmingClose) throw new Error('请等待当前文档操作完成后再移动标签页')
+  if (saving) await saving
+  const source = id === activeTab ? currentTab() : inactiveTabs.get(id)
+  if (!source || !inactiveTabs.size) return
+  const { buffer, moves, ...metadata } = source
+  const tab: DetachedTab = { ...metadata, moves: [...moves], history: buffer.exportHistory() }
+  // 交接期间冻结原窗口，避免快照发出后又输入、自动保存或重复拖出同一页。
+  const app = document.getElementById('app')!
+  detaching = app.inert = true
+  window.clearTimeout(autoSaveTimer)
+  try {
+    update('正在移到新窗口…')
+    await invoke('document_window_new', { tab })
+    await removeTab(id)
+    update('已移到新窗口')
+  } finally {
+    detaching = app.inert = false
+    scheduleAutosave()
+    editor.focus()
   }
 }
 
@@ -391,9 +434,15 @@ async function openPaths(paths: string[]) {
   for (const path of paths) await openPath(path)
 }
 
-async function openPath(path: string, line?: number, newWindow = true) {
-  if (!newWindow) return loadPath(path, line, true)
-  return loadPath(path, line)
+async function openPath(path: string, line?: number, keepCurrent = true, anchor?: string) {
+  if (keepCurrent && path !== state.path && await invoke<boolean>('document_in_other_window', { path, focus: true, line, anchor })) return false
+  return loadPath(path, line, !keepCurrent)
+}
+
+async function checkOtherWindows(path: string) {
+  if (await invoke<boolean>('document_in_other_window', { path, focus: false })) {
+    throw new Error('文件正在其他窗口中编辑，请先关闭对应标签页')
+  }
 }
 
 async function openRecent(path: string) {
@@ -456,7 +505,7 @@ async function loadPath(path: string, line: number | undefined, replace = false,
 }
 
 function loadWindowRequest() {
-  if (!loaded || (opening && !drainingWindowRequest)) {
+  if (!loaded || detaching || (opening && !drainingWindowRequest)) {
     pendingWindowRequest = true
     return
   }
@@ -470,8 +519,9 @@ function loadWindowRequest() {
           if (pendingWindowRequest) continue
           break
         }
-        try { await loadPath(request.path, request.line, false, request.file) }
-        finally { await syncWindow() }
+        try {
+          if (await loadPath(request.path, request.line, false, request.file) && request.anchor) await visit('#' + request.anchor)
+        } finally { await syncWindow() }
       }
     })().finally(() => {
       drainingWindowRequest = undefined
@@ -504,7 +554,10 @@ async function writeFile(as: boolean, silently: boolean) {
     path = await save({ defaultPath: oldPath ?? state.title, filters: [markdownFilter] })
     if (!path || id !== documentId) return false
     if ([...inactiveTabs.values()].some(tab => tab.path === path)) throw new Error('目标文档已在另一标签页打开，请先关闭对应标签页')
-    if (path !== oldPath) expected = await native.version(path)
+    if (path !== oldPath) {
+      expected = await native.version(path)
+      if (expected !== null) await checkOtherWindows(path)
+    }
   }
   const bom = file?.bom ?? recoveryBase?.bom ?? false
   if (diskConflict !== undefined && path === oldPath) {
@@ -690,7 +743,7 @@ async function visit(url: string) {
   if (state.path && path && /\.(?:md|markdown|txt|mdown|mdx|qmd|rmd)$/i.test(path)) {
     const absolute = /^[/\\]|^[a-z]:[/\\]/i.test(path) ? path : await join(await dirname(state.path), path)
     // 目标文档在同窗标签页中打开，原稿、撤销记录和草稿均由原标签页保留。
-    if (await openPath(absolute) && anchor) await visit('#' + anchor)
+    if (await openPath(absolute, undefined, true, anchor) && anchor) await visit('#' + anchor)
   }
 }
 
@@ -920,6 +973,7 @@ async function reviewMcp() {
 
 async function act(action: ShellAction) {
   if (!loaded) return '正在载入应用，请稍后重试'
+  if (detaching) return '正在移动标签页，请稍后重试'
   try {
     await dispatch(action)
   } catch (error) {
@@ -1031,6 +1085,11 @@ async function dispatch(action: ShellAction) {
     }
     case 'open-path': await openPath(action.path, action.line); break
     case 'open-recent': await openRecent(action.path); break
+    case 'forget-recent':
+      settings.recent = await native.recent(action.path, true)
+      update('已移出最近打开记录')
+      break
+    case 'reveal-file': await invoke('workspace_reveal', { root: await dirname(action.path), path: action.path }); break
     case 'document-history': {
       if (!state.path) break
       if (state.presentation.readonly) throw new Error('请先关闭只读模式')
@@ -1047,10 +1106,22 @@ async function dispatch(action: ShellAction) {
       await checkpoint()
       break
     }
-    case 'document-tab':
-      if (action.operation === 'close') await closeTab(action.id)
-      else await activateTab(action.id)
+    case 'document-tab': {
+      const { id, operation } = action
+      if (id !== activeTab && !inactiveTabs.has(id)) break
+      if (operation === 'close') await closeTab(id)
+      else if (operation === 'detach') await detachTab(id)
+      else {
+        await activateTab(id)
+        if (operation === 'save') await saveFile()
+        if (operation === 'close-others') {
+          for (const other of [...inactiveTabs.keys()]) {
+            if (!await closeTab(other)) break
+          }
+        }
+      }
       break
+    }
     case 'restore-session':
       settings.restoreSession = action.enabled
       if (!action.enabled) settings.desktopSession = null
@@ -1338,6 +1409,7 @@ async function dispatch(action: ShellAction) {
       const root = state.workspace
       if (!root) break
       if (saving) await saving
+      await checkOtherWindows(action.path)
       const path = await invoke<string>('workspace_rename', { root, path: action.path, name: action.name })
       const movedPath = (old: string | null) => old && (old === action.path || old.startsWith(action.path + '/') || old.startsWith(action.path + '\\'))
         ? path + old.slice(action.path.length) : null
@@ -1371,6 +1443,7 @@ async function dispatch(action: ShellAction) {
     case 'workspace-trash': {
       const root = state.workspace
       if (!root) break
+      await checkOtherWindows(action.path)
       if ([...inactiveTabs.values()].some(tab => tab.path === action.path || tab.path?.startsWith(action.path + '/') || tab.path?.startsWith(action.path + '\\'))) {
         throw new Error('请先关闭此文件或文件夹下已打开的标签页')
       }
@@ -1712,7 +1785,7 @@ async function shareSelection() {
 }
 
 async function monitor() {
-  if (checking || !loaded) return
+  if (checking || !loaded || detaching) return
   checking = true
   try {
     await loadWindowRequest()
@@ -1797,27 +1870,33 @@ async function restoreDesktop(recovery: Recovery | null, keepActive = false) {
   if (missing) update(`有 ${missing} 个文件或文件夹无法恢复，请重新打开`)
 }
 
-let windowRevealed = false
+let firstFrame: Promise<void> | undefined
 function revealWindow() {
-  if (windowRevealed) return
-  windowRevealed = true
-  // 强制同步一次布局，再在下一绘制帧（或极短超时后）通知原生层展示文档窗口，避免隐藏窗口 rAF 被挂起。
-  void document.documentElement.offsetHeight
-  let done = false
-  const notify = () => {
-    if (done) return
-    done = true
-    void invoke('document_window_ready').catch(() => {})
-  }
-  const timer = window.setTimeout(notify, 32)
-  window.requestAnimationFrame(() => {
-    window.clearTimeout(timer)
-    notify()
-  })
+  // 隐藏窗口的 rAF 可能暂停。首帧与超时共用一次交接，先接完早期输入再恢复其他标签。
+  return firstFrame ??= new Promise<void>(resolve => {
+    void document.documentElement.offsetHeight
+    const timer = window.setTimeout(resolve, 32)
+    window.requestAnimationFrame(() => { window.clearTimeout(timer); resolve() })
+  }).then(async () => {
+    const draft = await invoke<Recovery | null>('document_window_ready')
+    if (!draft) return
+    if (draft.path === state.path && draft.baseVersion === (file?.version ?? null) && !state.dirty) {
+      // 作为一次可撤销的编辑接入正常保存、冲突检测和草稿流程，不重置磁盘基线。
+      editor.replace(0, text().length, draft.text)
+      editor.select({ anchor: draft.anchor, head: draft.head })
+    } else {
+      captureTab()
+      activeTab = ++nextTab
+      setDocument(null, { ...draft, path: null, baseVersion: null })
+      update('打开的文件已变化，启动时的输入已保留为独立草稿')
+    }
+    editor.focus()
+    await checkpoint()
+  }).catch(error => update(reason(error)))
 }
 
 async function startup(openListenerReady: Promise<unknown>) {
-  const revealFallback = window.setTimeout(revealWindow, 350)
+  const revealFallback = macTitlebar ? undefined : window.setTimeout(revealWindow, 350)
   try {
     // 预热净化器并与首屏必需的偏好、恢复草稿、预读文件请求并行，避免直接打开文件被无关模块串行阻塞。
     warmRenderer()
@@ -1828,7 +1907,7 @@ async function startup(openListenerReady: Promise<unknown>) {
     const [preferences, recovery, initialRequest] = await Promise.all([
       native.preferences(),
       native.recover(),
-      invoke<WindowOpenRequest | null>('document_window_request'),
+      invoke<WindowOpenRequest | { tab: DetachedTab } | null>('document_window_request'),
     ])
     settings = { ...defaults, ...preferences }
     shell.setSidebarWidths({ left: settings.leftSidebarWidth, right: settings.rightSidebarWidth })
@@ -1858,8 +1937,8 @@ async function startup(openListenerReady: Promise<unknown>) {
     protocol.configure(settings.mcp)
     applyTypingPreferences()
     update()
-    // 无冷启动直开文件时，在主题与外壳就绪后立即展示窗口；直开文件等首篇文档载入后再展示（最晚由 350ms 兜底）。
-    if (!initialRequest) revealWindow()
+    // macOS 直开文件必须先建立编辑基线，不能按定时器提前取走原生输入。
+    if (!initialRequest) await revealWindow()
 
     // AI 会话、插件清单、Typora 主题扫描与标题栏材质在后台异步完成，不阻挡目标文件首屏展示。
     void refreshTyporaThemes().catch(() => {})
@@ -1872,7 +1951,20 @@ async function startup(openListenerReady: Promise<unknown>) {
 
     const hasSession = Boolean(settings.restoreSession && getCurrentWebviewWindow().label === 'main' && settings.desktopSession)
     let openedDirect = false
-    if (initialRequest) {
+    if (initialRequest && 'tab' in initialRequest) {
+      const { tab } = initialRequest
+      try {
+        setDocument(tab.file, tab.recovery, tab)
+        // 新窗口拥有独立的恢复文件。写入成功后才允许原窗口删除自己的草稿。
+        if (tab.draft) await native.checkpoint(tab.draft)
+      } catch (error) {
+        await invoke('document_tab_received', { error: '移动失败，原标签页已保留：' + reason(error) })
+        return
+      }
+      await invoke('document_tab_received')
+      scheduleAutosave()
+      await revealWindow()
+    } else if (initialRequest) {
       // 尚未恢复旧会话前禁止覆写 desktopSession，避免先打开直达文件把原会话标签清掉。
       if (hasSession) restoringSession = true
       try {
@@ -1880,10 +1972,10 @@ async function startup(openListenerReady: Promise<unknown>) {
       } finally {
         restoringSession = false
         await syncWindow()
-        revealWindow()
+        await revealWindow()
       }
     }
-    if (recovery || hasSession) await restoreDesktop(recovery, openedDirect)
+    if (recovery || hasSession) await restoreDesktop(recovery, openedDirect || state.dirty)
     await openListenerReady
     loaded = true
     // 监听生效后再拉取一次，接住初始查询之后、监听挂载之前到达的 Finder 打开事件。
@@ -1894,7 +1986,7 @@ async function startup(openListenerReady: Promise<unknown>) {
     update(reason(error))
   } finally {
     window.clearTimeout(revealFallback)
-    revealWindow()
+    await revealWindow()
   }
   if (__INKLETTER_QA__) {
     void import('./qa').then(({ runNativeQa }) => runNativeQa({
@@ -1915,6 +2007,7 @@ async function startup(openListenerReady: Promise<unknown>) {
   void currentWindow.onCloseRequested(event => {
     if (exits) return
     event.preventDefault()
+    if (detaching) { void invoke('document_quit_cancel'); return }
     if (confirmingClose) return
     confirmingClose = true
     void canCloseWindow().then(async allowed => {

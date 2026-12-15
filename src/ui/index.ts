@@ -23,6 +23,7 @@ import { bindEditorMenu } from './editor-menu'
 import { FindBar } from './find-bar'
 import { copyTextToClipboard, el, isEditableFormElement } from './helpers'
 import { icons } from './icons'
+import { copyImage } from './image-clipboard'
 import { showImagePreview } from './image-preview'
 import { createDocumentTabs } from './document-tabs'
 import { LeftPanel, type LeftTab } from './left-panel'
@@ -159,6 +160,9 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
   }
 
   const modals = new ModalManager(shellEl, focusEditor)
+  const copyWorkspaceImage = (path: string) => {
+    if (state.workspace && actions.loadWorkspaceImage) void copyImage(actions.loadWorkspaceImage(state.workspace, path), showNotice)
+  }
   const previewWorkspaceImage = (entry: Pick<WorkspaceEntry, 'path' | 'name'>) => {
     const root = state.workspace
     if (!root || !actions.loadWorkspaceImage) return
@@ -211,6 +215,7 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
       workspaceRoot: state.workspace,
       activePath: state.path,
       onSelect: entry => entry.kind === 'image' ? previewWorkspaceImage(entry) : dispatch({ type: 'open-path', path: entry.path }),
+      onCopyImage: copyWorkspaceImage,
       onOpenFolder: () => dispatch({ type: 'open-folder' }),
       onReveal: path => dispatch({ type: 'workspace-reveal', path }),
     })
@@ -333,10 +338,16 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
   })
   titleBtn.append(titleTextEl, dirtyDotEl, readonlyBadgeEl)
   titleBtn.addEventListener('click', openQuickOpen)
-  bindContextMenu(titleBtn, '当前文档操作', () => [
-    { label: '快速打开…', icon: icons.search, run: openQuickOpen },
-    ...(state.path ? [copyCommand('复制文件路径', state.path, titleBtn, showNotice)] : []),
-  ])
+  bindContextMenu(titleBtn, '当前文档操作', () => {
+    const { path } = state
+    return [
+      { label: '快速打开…', icon: icons.search, run: openQuickOpen },
+      { label: '保存', icon: icons.save, run: () => dispatch({ type: 'save' }) },
+      { label: '另存为…', run: () => dispatch({ type: 'save-as' }) },
+      ...(path ? [copyCommand('复制文件路径', path, titleBtn, showNotice),
+        { label: '在文件管理器中显示', icon: icons.folder, run: () => dispatch({ type: 'reveal-file', path }) }] : []),
+    ]
+  })
   topCenter.append(titleBtn)
 
   const topRight = el('div', { className: 'yy-topbar-right' })
@@ -387,6 +398,7 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
     modals,
     onAfterNavigate: focusEditor,
     onPreviewImage: previewWorkspaceImage,
+    onCopyImage: copyWorkspaceImage,
     notify: showNotice,
   })
 
@@ -436,7 +448,7 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
   suggestionBanner.append(suggestionBannerText, openSuggestionBtn)
 
   const documentTabs = createDocumentTabs(id => dispatch({ type: 'document-tab', operation: 'select', id }),
-    id => dispatch({ type: 'document-tab', operation: 'close', id }))
+    id => dispatch({ type: 'document-tab', operation: 'close', id }), { dispatch, notify: showNotice })
   stageEl.append(documentTabs.element, findBar.element, readonlyBanner, suggestionBanner, paperEl)
 
   // Drag & drop image files directly into writing sheet
@@ -508,6 +520,7 @@ export function mountShell(root: HTMLElement, actions: ShellActions): Shell {
 
   const aiPanel = new AiPanel({
     dispatch: actions.dispatch,
+    onNotify: showNotice,
     listAiModels: actions.listAiModels,
     modals,
     onSuggestionFocus: () => {

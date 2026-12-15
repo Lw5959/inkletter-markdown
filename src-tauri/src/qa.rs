@@ -65,6 +65,17 @@ pub async fn qa_input(
 }
 
 #[cfg(target_os = "macos")]
+pub async fn startup_input(window: tauri::WebviewWindow) {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    // 在 WebKit 脚本运行前走窗口的首响应者输入，独立计时，不把「窗体可见」当作可编辑。
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    let Ok(config) = qa_config() else { return };
+    let _ = mac::action(window, "insert".into(), "启动输入📝".into()).await;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+    let _ = qa_report("startup-input".into(), serde_json::json!({ "inputMs": now - config["epoch"].as_u64().unwrap() }));
+}
+
+#[cfg(target_os = "macos")]
 mod mac {
     use crate::store::err;
     use objc2::{msg_send, runtime::AnyObject, sel};
@@ -93,6 +104,10 @@ mod mac {
                         let cursor = NSRange::new(character.encode_utf16().count(), 0);
                         let _: () = msg_send![responder, setMarkedText: &*text,
                             selectedRange: cursor, replacementRange: replacement];
+                    } else if operation == "copy" {
+                        let _: () = msg_send![responder, copy: responder];
+                    } else if operation == "paste" {
+                        let _: () = msg_send![responder, paste: responder];
                     } else if operation == "insert" {
                         let supported: bool = msg_send![responder, respondsToSelector: sel!(insertText:replacementRange:)];
                         if !supported { return Err("WebView 不支持提交文本".into()); }

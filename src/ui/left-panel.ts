@@ -11,6 +11,7 @@ export interface LeftPanelOptions {
   modals: ModalManager
   onAfterNavigate: () => void
   onPreviewImage: (entry: WorkspaceEntry) => void
+  onCopyImage: (path: string) => void
   notify: (message: string) => void
 }
 
@@ -439,7 +440,9 @@ export class LeftPanel {
         const commands = this.fileCommands(entry)
         const primary = isDir ? (isExpanded ? '折叠' : '展开') : entry.kind === 'image' ? '预览图片' : '打开文件'
         bindContextMenu(row, `${entry.name} 的操作`, () => [
-          buttonCommand(primary, mainBtn), null, ...commands, null,
+          buttonCommand(primary, mainBtn),
+          ...(entry.kind === 'image' ? [{ label: '复制图片', icon: icons.copy, run: () => this.options.onCopyImage(entry.path) }] : []),
+          null, ...commands, null,
           copyCommand('复制路径', entry.path, row, this.options.notify), this.revealCommand(entry.path),
         ], mainBtn)
         const rowActions = el('div', { className: 'yy-tree-actions' })
